@@ -1,7 +1,7 @@
 <!-- PROJECT-SHOWCASE -->
 ## 🌐 [Explore the live site](https://brianlukonsolo.github.io/Mad-Scientists-Model-Factory/)
 
-![MSFF — Mad Scientist’s Model Factory](docs/site/logo.png)
+![MSMF — Mad Scientist’s Model Factory](docs/site/logo.png?v=2)
 
 ### 🧪 A visual model factory, available as source
 
