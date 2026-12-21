@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, Mission Control</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600;700&family=Barlow+Semi+Condensed:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --bg:#0E1726; --panel:#14213A; --panel2:#182843; --grid:#243757; --minor:#1A2A45;
+    --text:#E6EDF7; --muted:#8A9BB4; --faint:#5D7090; --amber:#FFB020; --ice:#7CC6FE; --coral:#FF6B5B; --mint:#4FD1A1;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;height:1000px;background:var(--bg);color:var(--text);font-family:Barlow,system-ui,sans-serif;font-size:14px;line-height:1.4;overflow:hidden;display:grid;grid-template-columns:76px 1fr}
+  .rail{background:#0B1320;border-right:1px solid var(--minor);display:flex;flex-direction:column;align-items:center;padding:16px 0;gap:6px}
+  .mark{width:34px;height:34px;border-radius:9px;background:var(--amber);display:grid;place-items:center;margin-bottom:18px}
+  .nav{width:60px;padding:8px 0;border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--faint);font-size:11.5px;font-weight:500}
+  .nav svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.7}
+  .nav.on{color:var(--amber);background:rgba(255,176,32,.1)}
+  .nav.later{margin-top:auto}
+  .app{display:flex;flex-direction:column;min-width:0}
+  .top{height:72px;display:flex;align-items:center;gap:22px;padding:0 24px;border-bottom:1px solid var(--minor)}
+  .title h1{font:600 20px "Barlow Semi Condensed";letter-spacing:.01em}
+  .title p{color:var(--muted);font-size:13px}
+  .status{display:flex;align-items:center;gap:8px;padding:6px 12px;border-radius:999px;background:rgba(255,176,32,.12);color:var(--amber);font-weight:600}
+  .status i{width:8px;height:8px;border-radius:50%;background:var(--amber);box-shadow:0 0 0 4px rgba(255,176,32,.25)}
+  .clock{display:flex;gap:26px;margin-left:12px}
+  .clock div{display:flex;flex-direction:column}
+  .clock span{color:var(--muted);font-size:12px}
+  .clock b{font:600 18px "Barlow Semi Condensed"}
+  .actions{margin-left:auto;display:flex;gap:10px}
+  .btn{height:40px;padding:0 18px;border-radius:9px;font:600 14px Barlow;display:flex;align-items:center;gap:8px;border:1px solid var(--grid);background:var(--panel);color:var(--text)}
+  .btn.stop{border-color:rgba(255,107,91,.6);color:var(--coral);background:rgba(255,107,91,.08)}
+  .grid{flex:1;display:grid;grid-template-columns:1fr 420px;grid-template-rows:470px 1fr;gap:16px;padding:16px 24px 20px;min-height:0}
+  .panel{background:var(--panel);border:1px solid var(--minor);border-radius:14px;padding:16px 18px;min-height:0;min-width:0;position:relative}
+  .ph{display:flex;align-items:center;gap:16px;margin-bottom:8px}
+  .ph h2{font:600 16px "Barlow Semi Condensed";letter-spacing:.01em}
+  .tabs{display:flex;background:var(--bg);border-radius:8px;padding:3px}
+  .tabs span{padding:4px 12px;border-radius:6px;color:var(--muted);font-weight:500;font-size:13px}
+  .tabs span.on{background:var(--panel2);color:var(--text)}
+  .legend{margin-left:auto;display:flex;gap:16px;color:var(--muted);font-size:13px}
+  .legend i{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+  .chart text{font-family:Barlow}
+  .side{display:flex;flex-direction:column;gap:16px;min-height:0}
+  .readouts{display:grid;grid-template-columns:1fr 1fr;gap:0}
+  .ro{padding:6px 0 12px}
+  .ro span{color:var(--muted);font-size:13px}
+  .ro b{display:block;font:600 40px/1.05 "Barlow Semi Condensed";letter-spacing:-.01em}
+  .ro em{font-style:normal;color:var(--mint);font-size:13px;font-weight:600}
+  .ro.big{grid-column:1/-1;border-bottom:1px solid var(--grid);margin-bottom:8px}
+  .ro.big b{font-size:64px;color:var(--amber)}
+  .gpu{flex:1}
+  .gpu-row{display:grid;grid-template-columns:150px 1fr;gap:18px;align-items:center}
+  .meters{display:grid;gap:12px}
+  .meter span{display:flex;justify-content:space-between;color:var(--muted);font-size:13px}
+  .meter span b{color:var(--text);font-weight:600}
+  .bar{height:8px;border-radius:4px;background:var(--bg);margin-top:5px;overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:4px}
+  .lower{grid-column:1/-1;display:grid;grid-template-columns:1.25fr .8fr 1fr;gap:16px;min-height:0}
+  table{width:100%;border-collapse:collapse;font-size:13.5px}
+  th{text-align:right;color:var(--muted);font-weight:500;padding:6px 8px;border-bottom:1px solid var(--grid)}
+  th:first-child,td:first-child{text-align:left}
+  td{text-align:right;padding:6.5px 8px;border-bottom:1px solid var(--minor)}
+  tr.best td{color:var(--amber);font-weight:600}
+  tr.now td{background:rgba(255,176,32,.06)}
+  .slice{display:grid;grid-template-columns:76px 1fr 54px;align-items:center;gap:10px;margin:13px 0}
+  .slice span{color:var(--muted)}
+  .slice .bar{margin:0;height:10px}
+  .slice b{text-align:right;font-weight:600}
+  .note{color:var(--muted);font-size:12.5px;margin-top:10px}
+  .queue{margin-top:18px;border-top:1px solid var(--grid);padding-top:12px}
+  .queue h3{font:600 14px "Barlow Semi Condensed";color:var(--muted);margin-bottom:6px}
+  .q{display:grid;grid-template-columns:64px 1fr;column-gap:10px;padding:7px 0;border-bottom:1px solid var(--minor)}
+  .q b{grid-row:span 2;font-weight:600}
+  .q span{font-size:13px}
+  .q em{font-style:normal;color:var(--faint);font-size:12.5px}
+  .log{font:12.5px/1.7 "IBM Plex Mono",monospace;color:#B7C4D8;white-space:pre;overflow:hidden}
+  .log .t{color:var(--faint)}
+  .log .a{color:var(--amber)}
+  .log .m{color:var(--mint)}
+</style>
+</head>
+<body>
+<aside class="rail">
+  <div class="mark"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M2 13 L6 7 L9 10 L13 4 L16 6" stroke="#0E1726" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+  <div class="nav"><svg viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="8" ry="3"/><path d="M4 6v12c0 1.7 3.6 3 8 3s8-1.3 8-3V6M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>Data</div>
+  <div class="nav"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h6"/></svg>Prepare</div>
+  <div class="nav"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1.5"/><rect x="6" y="10" width="12" height="4" rx="1.5"/><rect x="9" y="16" width="6" height="4" rx="1.5"/></svg>Model</div>
+  <div class="nav on"><svg viewBox="0 0 24 24"><path d="M3 18 L8 10 L12 14 L17 6 L21 8"/></svg>Train</div>
+  <div class="nav"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg>Evaluate</div>
+  <div class="nav"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg>Export</div>
+  <div class="nav later"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg>Runs</div>
+  <div class="nav"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>Settings</div>
+</aside>
+
+<div class="app">
+  <div class="top">
+    <div class="title"><h1>Run 42, Router MLP</h1><p>3 hidden layers (512, 256, 128) on dars-routing v3</p></div>
+    <div class="status"><i></i>Training</div>
+    <div class="clock">
+      <div><span>Epoch</span><b>7 of 20</b></div>
+      <div><span>Elapsed</span><b>2:14</b></div>
+      <div><span>Time left</span><b>About 3 min</b></div>
+      <div><span>Throughput</span><b>5,410 rows/s</b></div>
+    </div>
+    <div class="actions">
+      <button class="btn">Pause</button>
+      <button class="btn stop">Stop and keep best</button>
+    </div>
+  </div>
+
+  <div class="grid">
+    <section class="panel">
+      <div class="ph">
+        <h2>Loss</h2>
+        <div class="tabs"><span class="on">Loss</span><span>Accuracy</span><span>Learning rate</span></div>
+        <div class="legend"><span><i style="background:var(--amber)"></i>Train, every 25 steps</span><span><i style="background:var(--ice)"></i>Dev, each epoch</span></div>
+      </div>
+      <svg class="chart" id="chart" width="1000" height="410"></svg>
+    </section>
+
+    <div class="side">
+      <section class="panel">
+        <div class="readouts">
+          <div class="ro big"><span>Dev macro F1, best so far</span><b>0.941</b><em>Up 0.002 on epoch 6</em></div>
+          <div class="ro"><span>Dev accuracy</span><b>95.8%</b></div>
+          <div class="ro"><span>Dev loss</span><b>0.174</b></div>
+        </div>
+      </section>
+      <section class="panel gpu">
+        <div class="ph"><h2>RTX 4090</h2><span style="margin-left:auto;color:var(--muted);font-size:13px">bf16, batch 128</span></div>
+        <div class="gpu-row">
+          <svg width="150" height="120" id="gauge"></svg>
+          <div class="meters">
+            <div class="meter"><span>Memory<b>5.8 of 24 GB</b></span><div class="bar"><i style="width:24%;background:var(--ice)"></i></div></div>
+            <div class="meter"><span>Temperature<b>61 °C</b></span><div class="bar"><i style="width:61%;background:var(--mint)"></i></div></div>
+            <div class="meter"><span>Power<b>287 of 450 W</b></span><div class="bar"><i style="width:64%;background:var(--amber)"></i></div></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <div class="lower">
+      <section class="panel">
+        <div class="ph"><h2>Epochs</h2><span style="margin-left:auto;color:var(--muted);font-size:13px">Stops after 3 epochs without a better dev F1</span></div>
+        <table id="epochs"><thead><tr><th>Epoch</th><th>Train loss</th><th>Dev loss</th><th>Dev F1</th><th>Dev accuracy</th><th>Learning rate</th><th>Time</th></tr></thead><tbody></tbody></table>
+      </section>
+      <section class="panel">
+        <div class="ph"><h2>Dev F1 by domain</h2></div>
+        <div id="slices"></div>
+        <p class="note">Mixed rooms trail the others by 2.6 points.</p>
+        <div class="queue"><h3>Queue</h3>
+          <div class="q"><b>Run 43</b><span>4 hidden layers (1024, 512, 256, 128)</span><em>Starts when run 42 ends</em></div>
+          <div class="q"><b>Run 44</b><span>3 hidden layers, dropout 0.2</span><em>Waiting</em></div>
+        </div>
+      </section>
+      <section class="panel">
+        <div class="ph"><h2>Log</h2><span style="margin-left:auto;color:var(--muted);font-size:13px">runs/42/logs/train.log</span></div>
+        <div class="log"><span class="t">10:42:03</span> data   dars-routing v3, 97,324 train rows
+<span class="t">10:42:04</span> model  362,763 trainable, encoder frozen
+<span class="t">10:42:05</span> check  shape ok, 128x384 to 128x11
+<span class="t">10:43:36</span> <span class="m">epoch 5  dev_f1 0.934  saved best</span>
+<span class="t">10:43:55</span> <span class="m">epoch 6  dev_f1 0.939  saved best</span>
+<span class="t">10:44:13</span> <span class="m">epoch 7  dev_f1 0.941  saved best</span>
+<span class="t">10:44:16</span> <span class="a">step 5,425  loss 0.121  lr 2.10e-4</span>
+<span class="t">10:44:17</span> <span class="a">step 5,450  loss 0.116  lr 2.09e-4</span>
+<span class="t">10:44:17</span> gpu    86%  5.8 GB  61 C  287 W
+<span class="t">10:44:18</span> <span class="a">step 5,475  loss 0.119  lr 2.08e-4</span>
+<span class="t">10:44:19</span> <span class="a">step 5,500  loss 0.113  lr 2.07e-4</span></div>
+      </section>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const W = window.WB, NS = "http://www.w3.org/2000/svg";
+  const mk = (svg, t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  // main chart, log y axis
+  const svg = document.getElementById("chart");
+  const L = 52, R = 985, T = 14, B = 372, ep = W.run.epoch, maxE = 20;
+  const sx = (e) => L + (e / maxE) * (R - L);
+  const ly0 = Math.log10(0.05), ly1 = Math.log10(2.2);
+  const sy = (v) => B - ((Math.log10(v) - ly0) / (ly1 - ly0)) * (B - T);
+  const defs = mk(svg, "defs", {});
+  defs.innerHTML = '<pattern id="fut" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="10" stroke="#1C2D4B" stroke-width="4"/></pattern><filter id="glow"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
+  for (let e = 0; e <= maxE; e += 0.5) mk(svg, "line", { x1: sx(e), x2: sx(e), y1: T, y2: B, stroke: e % 1 ? "#18273F" : "#22344F" });
+  [0.05, 0.1, 0.2, 0.5, 1, 2].forEach((v) => { mk(svg, "line", { x1: L, x2: R, y1: sy(v), y2: sy(v), stroke: "#2A3E60" }); mk(svg, "text", { x: L - 10, y: sy(v) + 4, fill: "#8A9BB4", "font-size": 12, "text-anchor": "end" }, v); });
+  [0.07, 0.08, 0.09, 0.3, 0.4, 0.6, 0.7, 0.8, 0.9, 1.5].forEach((v) => mk(svg, "line", { x1: L, x2: R, y1: sy(v), y2: sy(v), stroke: "#1A2A45" }));
+  for (let e = 0; e <= maxE; e += 2) mk(svg, "text", { x: sx(e), y: B + 20, fill: "#8A9BB4", "font-size": 12, "text-anchor": "middle" }, e);
+  mk(svg, "text", { x: R, y: B + 36, fill: "#5D7090", "font-size": 12, "text-anchor": "end" }, "Epoch");
+  mk(svg, "rect", { x: sx(ep), y: T, width: R - sx(ep), height: B - T, fill: "url(#fut)", opacity: .9 });
+  mk(svg, "text", { x: (sx(ep) + R) / 2, y: T + 34, fill: "#5D7090", "font-size": 14, "text-anchor": "middle" }, "13 epochs left, early stopping may end the run sooner");
+  const pts = W.stepLoss.filter(([e]) => e <= ep + 0.02);
+  const d = pts.map(([e, v], i) => (i ? "L" : "M") + sx(e).toFixed(1) + " " + sy(v).toFixed(1)).join(" ");
+  mk(svg, "path", { d, fill: "none", stroke: "#FFB020", "stroke-width": 1.6, filter: "url(#glow)", opacity: .95 });
+  const dev = W.history.devLoss.slice(0, ep).map((v, i) => [i + 1, v]);
+  mk(svg, "path", { d: dev.map(([e, v], i) => (i ? "L" : "M") + sx(e) + " " + sy(v)).join(" "), fill: "none", stroke: "#7CC6FE", "stroke-width": 2.4 });
+  dev.forEach(([e, v]) => mk(svg, "circle", { cx: sx(e), cy: sy(v), r: 4.5, fill: "#0E1726", stroke: "#7CC6FE", "stroke-width": 2.2 }));
+  // cursor + readout
+  const cx = sx(ep);
+  mk(svg, "line", { x1: cx, x2: cx, y1: T, y2: B, stroke: "#FFB020", "stroke-width": 1.2, "stroke-dasharray": "4 4" });
+  const bx = cx + 14, by = 196;
+  mk(svg, "rect", { x: bx, y: by, width: 210, height: 96, rx: 10, fill: "#0E1726", stroke: "#2A3E60" });
+  mk(svg, "text", { x: bx + 14, y: by + 24, fill: "#E6EDF7", "font-size": 14, "font-weight": 600 }, "Epoch 7, step 5,450");
+  mk(svg, "circle", { cx: bx + 18, cy: by + 47, r: 4, fill: "#FFB020" });
+  mk(svg, "text", { x: bx + 30, y: by + 51, fill: "#B7C4D8", "font-size": 13.5 }, "Train loss 0.116");
+  mk(svg, "circle", { cx: bx + 18, cy: by + 71, r: 4, fill: "#7CC6FE" });
+  mk(svg, "text", { x: bx + 30, y: by + 75, fill: "#B7C4D8", "font-size": 13.5 }, "Dev loss 0.174, lowest yet");
+
+  // gauge
+  const g = document.getElementById("gauge");
+  const arc = (r, a0, a1) => { const p = (a) => [75 + r * Math.cos(a), 78 + r * Math.sin(a)]; const [x0, y0] = p(a0), [x1, y1] = p(a1); return `M${x0} ${y0} A${r} ${r} 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1} ${y1}`; };
+  const a0 = Math.PI * 0.8, span = Math.PI * 1.4;
+  mk(g, "path", { d: arc(56, a0, a0 + span), stroke: "#0E1726", "stroke-width": 12, fill: "none", "stroke-linecap": "round" });
+  mk(g, "path", { d: arc(56, a0, a0 + span * 0.86), stroke: "#FFB020", "stroke-width": 12, fill: "none", "stroke-linecap": "round" });
+  mk(g, "text", { x: 75, y: 84, fill: "#E6EDF7", "font-size": 34, "font-weight": 600, "text-anchor": "middle", "font-family": "Barlow Semi Condensed" }, "86%");
+  mk(g, "text", { x: 75, y: 112, fill: "#8A9BB4", "font-size": 12.5, "text-anchor": "middle", "font-family": "Barlow" }, "GPU busy");
+
+  // epochs table
+  const tb = document.querySelector("#epochs tbody");
+  const H = W.history;
+  for (let i = 0; i < ep; i++) {
+    const tr = document.createElement("tr");
+    if (i === ep - 1) tr.className = "best now";
+    tr.innerHTML = `<td>${i + 1}</td><td>${H.trainLoss[i].toFixed(3)}</td><td>${H.devLoss[i].toFixed(3)}</td><td>${H.devF1[i].toFixed(3)}</td><td>${(H.devAcc[i] * 100).toFixed(1)}%</td><td>${H.lr[i].toExponential(2)}</td><td>${H.epochSec[i]} s</td>`;
+    tb.appendChild(tr);
+  }
+  // slices
+  const sl = [["assembly", 0.952], ["experts", 0.947], ["mixed", 0.921], ["staff", 0.944]];
+  document.getElementById("slices").innerHTML = sl.map(([n, v]) => `<div class="slice"><span>${n}</span><div class="bar"><i style="width:${((v - 0.8) / 0.2) * 100}%;background:${n === "mixed" ? "#FF6B5B" : "#7CC6FE"}"></i></div><b>${v.toFixed(3)}</b></div>`).join("") + '<p class="note" style="margin-top:0">Bars start at 0.80.</p>';
+})();
+</script>
+</body>
+</html>

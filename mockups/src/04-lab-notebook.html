@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, Lab Notebook</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&family=IBM+Plex+Serif:wght@500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --paper:#F3F6F8; --grid:#E2E9EF; --ink:#1D2B44; --muted:#5A6B82; --rule:#C9D4DE; --box:#FFFFFF;
+    --blue:#2B59C3; --hl:#FFE45C; --red:#C8372D; --green:#1E8E5A;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;background-color:var(--paper);background-image:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px);background-size:24px 24px;color:var(--ink);font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:15px;line-height:1.55}
+  .toc{position:absolute;left:0;top:0;width:280px;padding:32px 28px;}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;font-size:17px;margin-bottom:28px}
+  .toc h4{font-weight:600;font-size:13px;color:var(--muted);margin-bottom:10px}
+  .toc ol{list-style:none;display:grid;gap:2px;margin-bottom:26px}
+  .toc li{display:flex;align-items:center;gap:10px;padding:7px 10px;border-radius:6px;font-weight:500}
+  .toc li.on{background:#fff;box-shadow:inset 3px 0 0 var(--blue)}
+  .toc li span{color:var(--blue);font:500 13px "IBM Plex Mono";width:24px}
+  .toc li i{margin-left:auto;width:16px;height:16px;border-radius:50%;background:var(--green);position:relative}
+  .toc li i::after{content:"";position:absolute;left:5.5px;top:2.5px;width:4px;height:8px;border:solid #fff;border-width:0 1.8px 1.8px 0;transform:rotate(45deg)}
+  .runs{display:grid;gap:6px}
+  .runs div{display:flex;justify-content:space-between;padding:6px 10px;border-bottom:1px dashed var(--rule);font-size:14px}
+  .runs b{font-weight:600}
+  .page{margin-left:330px;width:940px;padding:40px 0 60px}
+  .masthead{padding-bottom:22px;border-bottom:2px solid var(--ink);margin-bottom:34px}
+  .masthead h1{font:600 44px/1.1 "IBM Plex Serif",serif;letter-spacing:-.01em}
+  .masthead p{color:var(--muted);margin-top:8px}
+  .masthead .acts{display:flex;gap:10px;margin-top:16px}
+  .btn{height:40px;padding:0 18px;border-radius:6px;border:1.5px solid var(--ink);background:#fff;font:600 14.5px "IBM Plex Sans";color:var(--ink);display:inline-flex;align-items:center;gap:8px}
+  .btn.primary{background:var(--blue);border-color:var(--blue);color:#fff}
+  .cell{position:relative;margin-bottom:46px}
+  .num{position:absolute;left:-58px;top:2px;font:500 15px "IBM Plex Mono";color:var(--blue)}
+  .cell h2{font:600 26px/1.2 "IBM Plex Serif",serif;display:flex;align-items:baseline;gap:14px}
+  .cell h2 small{font:500 13.5px "IBM Plex Sans";color:var(--green)}
+  .cell h2 small.warn{color:var(--red)}
+  .input{background:var(--box);border:1px solid var(--rule);border-radius:8px;padding:16px 18px;margin-top:14px;display:grid;gap:14px}
+  .row{display:flex;align-items:center;gap:14px;flex-wrap:wrap}
+  .row label{font-weight:600;width:150px;flex:none}
+  .seg{display:inline-flex;border:1px solid var(--rule);border-radius:6px;overflow:hidden}
+  .seg span{padding:6px 14px;border-right:1px solid var(--rule);color:var(--muted);font-weight:500}
+  .seg span:last-child{border:0}
+  .seg span.on{background:#E8EEFB;color:var(--blue);font-weight:600}
+  .path{flex:1;height:38px;border:1px solid var(--rule);border-radius:6px;display:flex;align-items:center;padding:0 12px;font:13.5px "IBM Plex Mono";background:#FAFBFC;white-space:nowrap;overflow:hidden}
+  .output{margin-top:16px;padding-left:18px;border-left:2px solid var(--rule)}
+  .output p{max-width:72ch}
+  .mark{background:linear-gradient(104deg,rgba(255,228,92,0) .9%,var(--hl) 2.4%,rgba(255,228,92,.85) 92%,rgba(255,228,92,0) 98%);padding:0 4px;border-radius:2px;font-weight:600}
+  table{border-collapse:collapse;width:100%;font-size:14px;margin-top:6px}
+  th{text-align:left;font-weight:600;color:var(--muted);border-bottom:1.5px solid var(--ink);padding:6px 10px 6px 0}
+  td{padding:6px 10px 6px 0;border-bottom:1px solid var(--grid)}
+  td.r,th.r{text-align:right}
+  .mono{font:13.5px "IBM Plex Mono"}
+  .roles{display:flex;gap:10px;flex-wrap:wrap}
+  .role{display:flex;align-items:center;border:1px solid var(--rule);border-radius:6px;overflow:hidden;font-size:14px}
+  .role code{font:13px "IBM Plex Mono";padding:6px 10px;background:#FAFBFC;border-right:1px solid var(--rule)}
+  .role b{padding:6px 10px;font-weight:600}
+  .checks{list-style:none;display:grid;gap:6px;margin-top:12px}
+  .checks li{display:flex;gap:10px;align-items:baseline}
+  .checks li::before{content:"✓";color:var(--green);font-weight:700}
+  .checks li.warnrow::before{content:"!";color:var(--red);font-weight:700;width:10px;text-align:center}
+  .checks a{color:var(--blue);font-weight:600;text-decoration:none;margin-left:6px}
+  .stepper{display:inline-flex;border:1.5px solid var(--ink);border-radius:6px;overflow:hidden;align-items:center}
+  .stepper span{width:36px;text-align:center;font-size:18px}
+  .stepper b{width:48px;text-align:center;font-size:20px;border-left:1.5px solid var(--ink);border-right:1.5px solid var(--ink);line-height:36px}
+  .widths{display:flex;gap:8px;align-items:center}
+  .w{border:1px solid var(--rule);border-radius:6px;padding:5px 12px;font-weight:600;background:#FAFBFC}
+  .w + .sep{color:var(--muted)}
+  .two{display:grid;grid-template-columns:1fr 1fr;gap:26px}
+  .note{position:absolute;left:968px;width:270px;font-style:italic;font-size:14.5px;line-height:1.45;color:var(--blue)}
+  .note::before{content:"";position:absolute;left:-26px;top:10px;width:18px;border-top:1.5px solid currentColor}
+  .note.red{color:var(--red)}
+  .note b{font-style:normal}
+  .mistake{display:grid;grid-template-columns:1fr 160px 60px;gap:12px;padding:8px 0;border-bottom:1px solid var(--grid);font-size:14px}
+  .mistake span{color:var(--muted)}
+  .exp{display:flex;gap:20px;flex-wrap:wrap}
+  .cb{display:flex;align-items:center;gap:8px;font-weight:500}
+  .cb i{width:18px;height:18px;border:1.5px solid var(--ink);border-radius:4px;position:relative;background:#fff}
+  .cb i.on{background:var(--ink)}
+  .cb i.on::after{content:"";position:absolute;left:5px;top:1px;width:4px;height:9px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  svg text{font-family:"IBM Plex Sans"}
+</style>
+</head>
+<body>
+<nav class="toc">
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 22 22"><rect x="3" y="2" width="16" height="18" rx="2" fill="none" stroke="#1D2B44" stroke-width="1.8"/><path d="M7 7h8M7 11h8M7 15h5" stroke="#2B59C3" stroke-width="1.8"/></svg>Workbench</div>
+  <h4>DARS routing, run 42</h4>
+  <ol>
+    <li><span>1</span>Data<i></i></li>
+    <li><span>2</span>Prepare<i></i></li>
+    <li><span>3</span>Model<i></i></li>
+    <li><span>4</span>Train<i></i></li>
+    <li class="on"><span>5</span>Evaluate<i></i></li>
+    <li><span>6</span>Export</li>
+  </ol>
+  <h4>Other notebooks</h4>
+  <div class="runs">
+    <div><span>Run 41, 2 layers</span><b>95.6%</b></div>
+    <div><span>Run 40, 4 layers</span><b>96.3%</b></div>
+    <div><span>Run 39, linear</span><b>89.2%</b></div>
+    <div><span>Run 38, MiniLM</span><b>96.1%</b></div>
+  </div>
+</nav>
+
+<div class="page">
+  <header class="masthead">
+    <h1>Router MLP with three hidden layers</h1>
+    <p>Run 42 in DARS routing. Started 10:42 today and finished in 3 min 41 s on the RTX 4090.</p>
+    <div class="acts"><button class="btn primary">Run all cells</button><button class="btn">Copy as run 43</button><button class="btn">Compare with run 41</button></div>
+  </header>
+
+  <section class="cell">
+    <span class="num">[1]</span>
+    <h2>Data <small>Linked, 6 files</small></h2>
+    <div class="input">
+      <div class="row"><label>Where is the data?</label><div class="seg"><span>Upload files</span><span class="on">Folder on this PC</span></div><div class="seg"><span class="on">Link</span><span>Copy</span></div></div>
+      <div class="row"><label>Folder</label><div class="path">C:\Users\brian\OneDrive\Documents\GitHub\AI-Discussion-Engine\DARS\data</div><button class="btn">Browse</button></div>
+    </div>
+    <div class="output">
+      <table>
+        <thead><tr><th>File</th><th>Used as</th><th class="r">Rows</th><th class="r">Size</th><th>SHA-256</th></tr></thead>
+        <tbody>
+          <tr><td class="mono">train.jsonl</td><td>Training</td><td class="r">97,324</td><td class="r">412 MB</td><td class="mono">9f2c41…e07a</td></tr>
+          <tr><td class="mono">dev.jsonl</td><td>Tuning and early stopping</td><td class="r">4,742</td><td class="r">20 MB</td><td class="mono">1b77d0…4c19</td></tr>
+          <tr><td class="mono">test.jsonl</td><td>Final score</td><td class="r">1,200</td><td class="r">5 MB</td><td class="mono">c40e5a…9b21</td></tr>
+          <tr><td class="mono">acceptance.jsonl</td><td>Extra evaluation</td><td class="r">1,200</td><td class="r">5 MB</td><td class="mono">72d1f8…aa03</td></tr>
+          <tr><td class="mono">challenge.jsonl</td><td>Extra evaluation</td><td class="r">600</td><td class="r">3 MB</td><td class="mono">e8b913…51de</td></tr>
+          <tr><td class="mono">field.jsonl</td><td>Extra evaluation</td><td class="r">400</td><td class="r">2 MB</td><td class="mono">4a0c6e…d7f2</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note" style="top:120px">Read in place, nothing copied. If a file changes, the next run asks you to create version 4.</p>
+  </section>
+
+  <section class="cell">
+    <span class="num">[2]</span>
+    <h2>Prepare <small class="warn">1 warning</small></h2>
+    <div class="input">
+      <div class="roles">
+        <div class="role"><code>request.text</code><b>Input</b></div>
+        <div class="role"><code>label</code><b>Predict</b></div>
+        <div class="role"><code>domain</code><b>Slice</b></div>
+        <div class="role"><code>conversation_id</code><b>Group</b></div>
+        <div class="role"><code>request.participants</code><b>Ignore</b></div>
+      </div>
+    </div>
+    <div class="output two">
+      <div><p style="font-weight:600;margin-bottom:4px">Training rows per label</p><svg id="balance" width="440" height="286"></svg></div>
+      <div>
+        <p style="font-weight:600">Checks</p>
+        <ul class="checks">
+          <li>No conversation appears in more than one split.</li>
+          <li>No exact duplicate rows between training and test.</li>
+          <li>Every label has at least 3,600 training rows.</li>
+          <li class="warnrow">3 near-duplicate messages between dev and test.<a href="#">Review</a></li>
+        </ul>
+        <p style="margin-top:16px;color:var(--muted)">Text length: median 9 words, longest 112 words.</p>
+      </div>
+    </div>
+    <p class="note red" style="top:200px">The near-duplicates are short replies like <b>“Sorry, which one?”</b> Keeping them is fine; they are counted separately in the report.</p>
+  </section>
+
+  <section class="cell">
+    <span class="num">[3]</span>
+    <h2>Model <small>Shape check passed</small></h2>
+    <div class="input">
+      <div class="row"><label>Template</label><div class="seg"><span>Linear</span><span class="on">MLP</span><span>Text CNN</span><span>Transformer fine-tune</span></div></div>
+      <div class="row"><label>Hidden layers</label><div class="stepper"><span>−</span><b>3</b><span>+</span></div>
+        <div class="widths" style="margin-left:18px"><span class="w">512</span><span class="sep">then</span><span class="w">256</span><span class="sep">then</span><span class="w">128</span></div></div>
+      <div class="row"><label>Each layer</label><span>GELU, dropout 0.1, layer normalization</span></div>
+    </div>
+    <div class="output">
+      <svg id="shape" width="900" height="84"></svg>
+      <p><span class="mark">362,763 trainable parameters</span> on top of the frozen MiniLM encoder. Uses 3.1 GB at batch 128 and about 18 s per epoch.</p>
+    </div>
+  </section>
+
+  <section class="cell">
+    <span class="num">[4]</span>
+    <h2>Train <small>Finished in 3 min 41 s</small></h2>
+    <div class="input">
+      <div class="row" style="justify-content:space-between"><span>AdamW, learning rate 0.0003, batch 128, up to 20 epochs, stop after 3 epochs without a better dev F1.</span><button class="btn">Train again</button></div>
+    </div>
+    <div class="output two">
+      <div><p style="font-weight:600">Loss</p><svg id="loss" width="440" height="210"></svg></div>
+      <div><p style="font-weight:600">Dev macro F1</p><svg id="f1" width="440" height="210"></svg></div>
+    </div>
+    <p class="note" style="top:150px">Stopped at epoch 11. The best checkpoint is from <b>epoch 8</b>, dev F1 0.943.</p>
+  </section>
+
+  <section class="cell">
+    <span class="num">[5]</span>
+    <h2>Evaluate <small>4 of 4 gates pass</small></h2>
+    <div class="output" style="margin-top:14px">
+      <p style="font-size:19px;line-height:1.5">Correct on <span class="mark">1,158 of 1,200 test rows (96.5%)</span>, macro F1 0.943, plus or minus 0.010. That is 0.9 points better than run 41 with two hidden layers.</p>
+      <div class="two" style="margin-top:18px;grid-template-columns:490px 1fr">
+        <div><p style="font-weight:600">Confusion matrix, test set</p><svg id="cm" width="490" height="450"></svg></div>
+        <div>
+          <p style="font-weight:600">By domain</p>
+          <table id="slices"><thead><tr><th>Domain</th><th class="r">Rows</th><th class="r">Correct</th><th class="r">Accuracy</th></tr></thead><tbody></tbody></table>
+          <p style="font-weight:600;margin-top:22px">When it is unsure</p>
+          <p>At confidence 0.62 it routes 1,039 messages and gets 98.8% of them right. The other 161 go to clarification.</p>
+          <p style="font-weight:600;margin-top:22px">Speed</p>
+          <p>ONNX INT8 on CPU: 5.4 ms median, 7.2 ms at p95, 0.2 points below full precision.</p>
+        </div>
+      </div>
+      <p style="font-weight:600;margin-top:22px">Most confident mistakes</p>
+      <div id="mistakes"></div>
+    </div>
+    <p class="note red" style="top:80px">Mixed rooms are the weak spot again: <b>94.4%</b>, 2.1 points under the overall score. Most errors are topic and follow-up swaps.</p>
+  </section>
+
+  <section class="cell">
+    <span class="num">[6]</span>
+    <h2>Export</h2>
+    <div class="input">
+      <div class="exp">
+        <span class="cb"><i class="on"></i>ONNX INT8</span><span class="cb"><i class="on"></i>safetensors</span><span class="cb"><i></i>Compact JSON weights</span><span class="cb"><i class="on"></i>Model card</span><span class="cb"><i class="on"></i>training.json</span>
+      </div>
+      <div class="row"><label>Send to</label><div class="path">C:\Users\brian\OneDrive\Documents\GitHub\AI-Discussion-Engine\DARS\models\router_mlp</div><button class="btn primary">Export</button></div>
+    </div>
+  </section>
+</div>
+
+<script>
+(function () {
+  const W = window.WB, NS = "http://www.w3.org/2000/svg";
+  const mk = (svg, t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  const INK = "#1D2B44", MUTED = "#5A6B82", BLUE = "#2B59C3", RED = "#C8372D", GRID = "#D7E0E8";
+  // class balance
+  const train = [17356, 19140, 7948, 9813, 8435, 7461, 6245, 5515, 6731, 5028, 3652];
+  const bal = document.getElementById("balance");
+  W.labels.forEach((l, i) => { const y = 6 + i * 25.5, w = (train[i] / 20000) * 250;
+    mk(bal, "text", { x: 0, y: y + 13, "font-size": 13, fill: INK }, l);
+    mk(bal, "rect", { x: 92, y: y + 2, width: w, height: 15, fill: BLUE, opacity: .85 });
+    mk(bal, "text", { x: 98 + w, y: y + 14, "font-size": 12.5, fill: MUTED }, W.fmt(train[i])); });
+  // model shape strip
+  const sh = document.getElementById("shape");
+  const blocks = [["MiniLM, 384", 384, "#C9D4DE"], ["512", 512, BLUE], ["256", 256, BLUE], ["128", 128, BLUE], ["11 labels", 11, INK]];
+  let x = 0; blocks.forEach(([t, u, c], i) => { const h = Math.max(14, (u / 512) * 64), w = 140;
+    mk(sh, "rect", { x, y: 40 - h / 2, width: w, height: h, rx: 4, fill: c });
+    mk(sh, "text", { x: x + w / 2, y: 82, "text-anchor": "middle", "font-size": 13, fill: MUTED }, t);
+    if (i < blocks.length - 1) mk(sh, "path", { d: `M${x + w + 8} 40 h26 m-7 -5 l7 5 l-7 5`, stroke: MUTED, fill: "none", "stroke-width": 1.5 });
+    x += w + 46; });
+  // charts
+  function chart(id, series, y0, y1, ticks, fmtT, markers) {
+    const s = document.getElementById(id), L = 44, R = 430, T = 10, B = 180, n = 11;
+    const sx = (e) => L + ((e - 1) / (n - 1)) * (R - L), sy = (v) => B - ((v - y0) / (y1 - y0)) * (B - T);
+    ticks.forEach((v) => { mk(s, "line", { x1: L, x2: R, y1: sy(v), y2: sy(v), stroke: GRID }); mk(s, "text", { x: L - 8, y: sy(v) + 4, "text-anchor": "end", "font-size": 12, fill: MUTED }, fmtT(v)); });
+    for (let e = 1; e <= 9; e += 2) mk(s, "text", { x: sx(e), y: B + 20, "text-anchor": "middle", "font-size": 12, fill: MUTED }, e);
+    mk(s, "text", { x: R, y: B + 20, "text-anchor": "end", "font-size": 12, fill: MUTED }, "epoch");
+    if (markers) { mk(s, "line", { x1: sx(8), x2: sx(8), y1: T, y2: B, stroke: RED, "stroke-dasharray": "4 3" }); mk(s, "text", { x: sx(8) + 5, y: T + 12, "font-size": 12, fill: RED }, "best"); }
+    series.forEach(([vals, col, lab, dash]) => { mk(s, "path", { d: vals.map((v, i) => (i ? "L" : "M") + sx(i + 1) + " " + sy(v)).join(" "), fill: "none", stroke: col, "stroke-width": 2.2, "stroke-dasharray": dash || "" });
+      vals.forEach((v, i) => mk(s, "circle", { cx: sx(i + 1), cy: sy(v), r: 3, fill: col }));
+      mk(s, "text", { x: R - 4, y: sy(vals[vals.length - 1]) + (lab === "train" ? 18 : -8), "text-anchor": "end", "font-size": 12.5, fill: col, "font-weight": 600 }, lab); });
+  }
+  chart("loss", [[W.history.trainLoss, BLUE, "train"], [W.history.devLoss, INK, "dev", "5 4"]], 0, 1.1, [0, 0.25, 0.5, 0.75, 1], (v) => v, true);
+  chart("f1", [[W.history.devF1, BLUE, "dev F1"]], 0.83, 0.96, [0.84, 0.88, 0.92, 0.96], (v) => v.toFixed(2), true);
+  // confusion matrix
+  const cm = document.getElementById("cm"), n = W.labels.length, cs = 34, ox = 84, oy = 8;
+  W.cm.forEach((row, i) => { const tot = row.reduce((a, b) => a + b, 0);
+    mk(cm, "text", { x: ox - 8, y: oy + i * cs + 21, "text-anchor": "end", "font-size": 12, fill: INK }, W.labels[i]);
+    row.forEach((v, j) => { const diag = i === j;
+      const fill = diag ? BLUE : v ? RED : "#fff", op = diag ? 0.18 + 0.82 * (v / tot) : v ? Math.min(1, 0.25 + v / 8) : 1;
+      mk(cm, "rect", { x: ox + j * cs, y: oy + i * cs, width: cs - 2, height: cs - 2, fill, "fill-opacity": op, stroke: v ? "none" : "#E2E9EF" });
+      if (v) mk(cm, "text", { x: ox + j * cs + 16, y: oy + i * cs + 21, "text-anchor": "middle", "font-size": diag ? 11.5 : 12, "font-weight": 600, fill: diag || v > 4 ? "#fff" : INK }, v); }); });
+  W.labels.forEach((l, j) => mk(cm, "text", { x: ox + j * cs + 16, y: oy + n * cs + 10, "font-size": 11.5, fill: MUTED, transform: `rotate(40 ${ox + j * cs + 12} ${oy + n * cs + 10})` }, l));
+  // slices
+  document.querySelector("#slices tbody").innerHTML = W.slices.map((s) => { const a = s.correct / s.n; return `<tr><td>${s.name}</td><td class="r">${s.n}</td><td class="r">${s.correct}</td><td class="r">${a < 0.95 ? '<span class="mark">' + (a * 100).toFixed(1) + "%</span>" : (a * 100).toFixed(1) + "%"}</td></tr>`; }).join("");
+  // mistakes
+  document.getElementById("mistakes").innerHTML = W.mistakes.slice(0, 4).map((m) => `<div class="mistake"><div>“${m.text}”</div><span>${m.truth}, read as ${m.pred}</span><b>${m.conf.toFixed(2)}</b></div>`).join("");
+})();
+</script>
+</body>
+</html>

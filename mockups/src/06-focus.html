@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, Focus</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --forest:#0E3B33; --forest2:#13493F; --mint:#6FD9B0; --mintText:#D9F7EA; --sun:#FFC145;
+    --page:#F7F9F8; --ink:#0F1F1B; --muted:#56655F; --line:#DDE5E1; --track:#E7EEEA;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;height:1000px;font-family:Figtree,system-ui,sans-serif;font-size:16px;line-height:1.5;color:var(--ink);background:var(--page);overflow:hidden;display:grid;grid-template-columns:860px 1fr}
+  .hero{background:var(--forest);color:var(--mintText);padding:40px 64px 44px;display:flex;flex-direction:column}
+  .brand{display:flex;align-items:center;gap:10px;font:700 18px "Bricolage Grotesque";color:#fff}
+  .for{margin-top:54px;color:#9CCFBA;font-size:16px}
+  h1{font:800 62px/1.02 "Bricolage Grotesque";letter-spacing:-.025em;color:#fff;margin-top:10px;max-width:14ch}
+  .sub{margin-top:18px;font-size:18px;max-width:52ch;color:var(--mintText)}
+  .badge{display:inline-flex;align-items:center;gap:8px;margin-top:20px;padding:6px 14px;border-radius:999px;background:var(--forest2);color:var(--mint);font-weight:600;font-size:15px;align-self:flex-start}
+  .dots{margin-top:auto}
+  .legend{display:flex;gap:22px;margin-top:14px;color:#9CCFBA;font-size:14.5px}
+  .legend span{display:flex;align-items:center;gap:8px}
+  .legend i{width:10px;height:10px;border-radius:50%}
+  .side{padding:36px 64px 40px 60px;display:flex;flex-direction:column}
+  .steps{display:flex;align-items:center;gap:10px;color:var(--muted);font-weight:600;font-size:15px}
+  .steps .s{display:flex;align-items:center;gap:8px}
+  .steps .s i{width:22px;height:22px;border-radius:50%;background:var(--forest);position:relative}
+  .steps .s i::after{content:"";position:absolute;left:8px;top:4.5px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .steps .s.now{color:var(--ink)}
+  .steps .s.now i{background:var(--sun)}
+  .steps .s.now i::after{display:none}
+  .steps .bar{flex:1;height:2px;background:var(--forest);max-width:46px}
+  h2{font:700 26px/1.2 "Bricolage Grotesque";letter-spacing:-.01em;margin-bottom:12px}
+  .side section{margin-top:38px}
+  .slip{display:grid;grid-template-columns:1fr auto;gap:4px 20px;padding:13px 0;border-bottom:1px solid var(--line);align-items:baseline}
+  .slip b{font-weight:600;font-size:17px}
+  .slip em{font-style:normal;font:700 20px "Bricolage Grotesque"}
+  .slip span{color:var(--muted);font-size:14.5px}
+  .slip a{color:var(--forest);font-weight:600;font-size:14.5px;text-decoration:none;justify-self:end}
+  .grp{display:grid;grid-template-columns:90px 1fr 60px;align-items:center;gap:14px;margin:10px 0}
+  .grp span{color:var(--muted)}
+  .grp .t{height:12px;border-radius:6px;background:var(--track);overflow:hidden}
+  .grp .t i{display:block;height:100%;border-radius:6px;background:var(--forest)}
+  .grp b{text-align:right;font-weight:600}
+  .grp.low .t i{background:var(--sun)}
+  .grp.low span,.grp.low b{color:var(--ink);font-weight:700}
+  .muted{color:var(--muted);font-size:14.5px}
+  .slider{position:relative;height:42px;margin-top:14px}
+  .slider .rail{position:absolute;left:0;right:0;top:18px;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--forest) 62%,var(--track) 62%)}
+  .slider .knob{position:absolute;left:62%;top:9px;width:24px;height:24px;margin-left:-12px;border-radius:50%;background:#fff;border:3px solid var(--forest)}
+  .slider .lab{position:absolute;top:30px;font-size:13px;color:var(--muted)}
+  .actions{margin-top:auto;display:flex;gap:12px;align-items:center}
+  .btn{height:54px;padding:0 26px;border-radius:14px;font:600 17px Figtree;border:2px solid var(--forest);background:transparent;color:var(--forest)}
+  .btn.primary{background:var(--forest);color:#fff}
+  .link{margin-left:auto;color:var(--forest);font-weight:600;text-decoration:none}
+</style>
+</head>
+<body>
+<section class="hero">
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="5" cy="5" r="3" fill="#6FD9B0"/><circle cx="11" cy="5" r="3" fill="#6FD9B0"/><circle cx="17" cy="5" r="3" fill="#FFC145"/><circle cx="5" cy="11" r="3" fill="#6FD9B0"/><circle cx="11" cy="11" r="3" fill="#6FD9B0"/><circle cx="17" cy="11" r="3" fill="#6FD9B0"/><circle cx="5" cy="17" r="3" fill="#6FD9B0"/><circle cx="11" cy="17" r="3" fill="#6FD9B0"/><circle cx="17" cy="17" r="3" fill="#6FD9B0"/></svg>Workbench</div>
+  <p class="for">Results for Router MLP, run 42, on messages it never saw while training</p>
+  <h1>It got 1,158 of 1,200 messages right.</h1>
+  <p class="sub">That is 96.5%, about one mistake in every 29 messages. Each dot below is one test message. The yellow dots are its mistakes.</p>
+  <span class="badge">0.9 points better than your 2-layer model</span>
+  <div class="dots">
+    <svg id="grid" width="732" height="384"></svg>
+    <div class="legend"><span><i style="background:#6FD9B0"></i>Right, 1,158</span><span><i style="background:#FFC145"></i>Mistake, 42</span></div>
+  </div>
+</section>
+
+<section class="side" style="margin-top:0">
+  <div class="steps">
+    <span class="s"><i></i>Data</span><span class="bar"></span>
+    <span class="s"><i></i>Model</span><span class="bar"></span>
+    <span class="s"><i></i>Train</span><span class="bar"></span>
+    <span class="s now"><i></i>Results</span>
+  </div>
+
+  <section>
+    <h2>Where it slips</h2>
+    <div class="slip"><b>Mixes up a new topic and a follow-up</b><em>13</em><span>“Can you go back to what you said about the bus depot?” read as a new topic</span><a href="#">See all</a></div>
+    <div class="slip"><b>Confuses a mention with someone being asked</b><em>7</em><span>“Rowan, what do you make of Noor's report?” sent to Noor</span><a href="#">See all</a></div>
+    <div class="slip"><b>Misses a request to clarify</b><em>7</em><span>“Sorry, which one?” treated as needing no reply</span><a href="#">See all</a></div>
+  </section>
+
+  <section>
+    <h2>By group</h2>
+    <div id="groups"></div>
+    <p class="muted">Mixed rooms are the hardest. Bars start at 90%.</p>
+  </section>
+
+  <section>
+    <h2>When it's unsure, it asks</h2>
+    <p>With the confidence bar at 0.62, it answers 87% of messages itself and is right 98.8% of the time. The other 161 messages get a clarifying question instead.</p>
+    <div class="slider"><div class="rail"></div><div class="knob"></div><span class="lab" style="left:0">Always answer</span><span class="lab" style="left:62%;transform:translateX(-50%);color:var(--ink);font-weight:600">0.62</span><span class="lab" style="right:0">Ask more often</span></div>
+  </section>
+
+  <div class="actions">
+    <button class="btn primary">Export model</button>
+    <button class="btn">Try 4 layers</button>
+    <a class="link" href="#">Open full report</a>
+  </div>
+</section>
+
+<script>
+(function () {
+  const W = window.WB, NS = "http://www.w3.org/2000/svg", g = document.getElementById("grid");
+  const cols = 48, rows = 25, step = 15.2;
+  let seed = 7; const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+  const miss = new Set(); while (miss.size < 42) miss.add(Math.floor(rnd() * 1200));
+  for (let i = 0; i < 1200; i++) { const c = document.createElementNS(NS, "circle"); const x = (i % cols) * step + 6, y = Math.floor(i / cols) * step + 6;
+    c.setAttribute("cx", x); c.setAttribute("cy", y); c.setAttribute("r", miss.has(i) ? 5.6 : 4.6); c.setAttribute("fill", miss.has(i) ? "#FFC145" : "#6FD9B0"); if (!miss.has(i)) c.setAttribute("fill-opacity", ".78"); g.appendChild(c); }
+  document.getElementById("groups").innerHTML = W.slices.map((s) => { const a = s.correct / s.n; return `<div class="grp${a < 0.95 ? " low" : ""}"><span>${s.name}</span><div class="t"><i style="width:${((a - 0.9) / 0.1) * 100}%"></i></div><b>${(a * 100).toFixed(1)}%</b></div>`; }).join("");
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, Clear Path</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --canvas:#F4F5F7; --surface:#FFFFFF; --ink:#181C25; --muted:#5F6676; --faint:#8A90A0;
+    --line:#E1E4EA; --accent:#3B37E6; --accent-ink:#2A26B8; --accent-soft:#ECEBFF; --ok:#12805C; --ok-soft:#E3F4EC;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;height:1000px;background:var(--canvas);color:var(--ink);font-family:"Schibsted Grotesk",system-ui,sans-serif;font-size:14px;line-height:1.45;overflow:hidden}
+  header{height:60px;display:flex;align-items:center;gap:28px;padding:0 32px;background:var(--surface);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:800;font-size:17px;letter-spacing:-.01em}
+  .brand svg{display:block}
+  .project{display:flex;align-items:center;gap:8px;padding:6px 12px;border:1px solid var(--line);border-radius:8px;font-weight:600}
+  .project span{color:var(--muted);font-weight:500}
+  .sys{margin-left:auto;display:flex;align-items:center;gap:10px;color:var(--muted)}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--ok)}
+  .sys b{color:var(--ink);font-weight:600}
+  nav.track{display:flex;padding:22px 32px 0;gap:0;position:relative}
+  .station{flex:1;position:relative;padding-top:26px}
+  .station::before{content:"";position:absolute;top:8px;left:10px;right:0;height:4px;background:var(--line)}
+  .station.done::before{background:var(--accent)}
+  .station:last-child::before{display:none}
+  .stop{position:absolute;top:0;left:0;width:20px;height:20px;border-radius:50%;background:var(--surface);border:4px solid var(--line)}
+  .done .stop{background:var(--accent);border-color:var(--accent)}
+  .done .stop::after{content:"";position:absolute;left:4px;top:1px;width:4px;height:8px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .current .stop{border-color:var(--accent);box-shadow:0 0 0 5px var(--accent-soft)}
+  .station h3{font-size:15px;font-weight:700}
+  .station:not(.done):not(.current) h3{color:var(--faint);font-weight:600}
+  .station p{color:var(--muted);font-size:13px}
+  main{display:grid;grid-template-columns:1fr 400px;grid-template-rows:100%;gap:0;margin:22px 32px 0;background:var(--surface);border:1px solid var(--line);border-radius:14px;height:792px;overflow:hidden}
+  .work{padding:30px 36px}
+  h1{font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.15}
+  .lede{color:var(--muted);font-size:15px;max-width:92ch;margin-top:6px}
+  .templates{display:grid;grid-template-columns:repeat(4,1fr);gap:0;margin-top:18px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+  .tpl{padding:12px 16px;border-right:1px solid var(--line)}
+  .tpl:last-child{border-right:0}
+  .tpl b{display:block;font-size:14px}
+  .tpl span{color:var(--muted);font-size:12.5px}
+  .tpl.on{background:var(--accent-soft);box-shadow:inset 0 -3px 0 var(--accent)}
+  .tpl.on b{color:var(--accent-ink)}
+  .controls{display:flex;align-items:flex-end;gap:36px;margin-top:18px;padding-bottom:16px;border-bottom:1px solid var(--line)}
+  .ctl label{display:block;font-weight:600;margin-bottom:8px}
+  .stepper{display:flex;align-items:center;border:1px solid var(--line);border-radius:10px;overflow:hidden;height:44px}
+  .stepper button{width:44px;height:44px;border:0;background:#fff;font:600 20px "Schibsted Grotesk";color:var(--ink)}
+  .stepper output{width:64px;text-align:center;font-size:24px;font-weight:800;border-left:1px solid var(--line);border-right:1px solid var(--line);line-height:44px}
+  .chips{display:flex;gap:6px}
+  .chip{height:44px;padding:0 14px;display:flex;align-items:center;border:1px solid var(--line);border-radius:999px;font-weight:500;color:var(--muted)}
+  .chip.on{border-color:var(--accent);color:var(--accent-ink);background:var(--accent-soft);font-weight:600}
+  .stack{margin-top:14px}
+  .stack svg text{font-family:"Schibsted Grotesk"}
+  .rail{border-left:1px solid var(--line);padding:30px 30px 26px;display:flex;flex-direction:column;background:#FBFBFC}
+  .ready{display:flex;align-items:center;gap:10px;font-weight:700;font-size:18px}
+  .ready i{width:22px;height:22px;border-radius:50%;background:var(--ok);position:relative;display:block}
+  .ready i::after{content:"";position:absolute;left:8px;top:4px;width:5px;height:10px;border:solid #fff;border-width:0 2px 2px 0;transform:rotate(45deg)}
+  .rail .sub{color:var(--muted);margin-top:4px}
+  dl{margin-top:20px;display:grid;gap:14px}
+  dl .kv{display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding-bottom:12px}
+  dl .kv.stack2{display:block}
+  dl .row{display:flex;justify-content:space-between;align-items:baseline}
+  dt{color:var(--muted)}
+  dd{font-weight:700;font-size:16px}
+  .mem{margin-top:8px;height:6px;border-radius:3px;background:var(--line);overflow:hidden}
+  .mem i{display:block;height:100%;width:13%;background:var(--accent)}
+  .settings{margin-top:22px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  .settings b{display:block;margin-bottom:4px}
+  .settings p{color:var(--muted);font-size:13px}
+  .settings a{color:var(--accent-ink);font-weight:600;text-decoration:none;display:inline-block;margin-top:8px}
+  .train{margin-top:auto}
+  .btn{width:100%;height:56px;border:0;border-radius:12px;background:var(--accent);color:#fff;font:700 17px "Schibsted Grotesk";display:flex;align-items:center;justify-content:center;gap:12px}
+  .btn kbd{font:600 12px "Schibsted Grotesk";padding:2px 7px;border-radius:5px;background:rgba(255,255,255,.2)}
+  .prev{margin-top:14px;color:var(--muted);font-size:13px;text-align:center}
+  .prev b{color:var(--ink)}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 22 22"><rect x="2" y="3" width="18" height="4" rx="2" fill="#3B37E6"/><rect x="5" y="9" width="12" height="4" rx="2" fill="#3B37E6" opacity=".7"/><rect x="8" y="15" width="6" height="4" rx="2" fill="#3B37E6" opacity=".45"/></svg>
+    Workbench
+  </div>
+  <div class="project">DARS routing <span>▾</span></div>
+  <div class="sys"><i class="dot"></i><b>RTX 4090</b> idle, 0.4 of 24 GB in use</div>
+</header>
+
+<nav class="track">
+  <div class="station done"><i class="stop"></i><h3>Data</h3><p>dars-routing v3, 103,266 rows</p></div>
+  <div class="station done"><i class="stop"></i><h3>Prepare</h3><p>Predict label, group by domain</p></div>
+  <div class="station current"><i class="stop"></i><h3>Model</h3><p>3 hidden layers</p></div>
+  <div class="station"><i class="stop"></i><h3>Train</h3><p>Not started</p></div>
+  <div class="station"><i class="stop"></i><h3>Evaluate</h3><p>Runs after training</p></div>
+  <div class="station"><i class="stop"></i><h3>Export</h3><p>ONNX, INT8, JSON</p></div>
+</nav>
+
+<main>
+  <section class="work">
+    <h1>Choose the model</h1>
+    <p class="lede">Each message is turned into 384 numbers by the frozen MiniLM encoder, then passes through the hidden layers below. More layers add capacity; fewer layers train faster.</p>
+
+    <div class="templates">
+      <div class="tpl"><b>Linear</b><span>No hidden layers, fastest</span></div>
+      <div class="tpl on"><b>MLP</b><span>Hidden layers on embeddings</span></div>
+      <div class="tpl"><b>Text CNN</b><span>Learns from tokens directly</span></div>
+      <div class="tpl"><b>Transformer fine-tune</b><span>Trains the encoder too</span></div>
+    </div>
+
+    <div class="controls">
+      <div class="ctl"><label>Hidden layers</label>
+        <div class="stepper"><button>−</button><output>3</output><button>+</button></div>
+      </div>
+      <div class="ctl"><label>Size preset</label>
+        <div class="chips"><span class="chip">Tiny</span><span class="chip">Small</span><span class="chip on">Medium</span><span class="chip">Large</span></div>
+      </div>
+      <div class="ctl"><label>Shape</label>
+        <div class="chips"><span class="chip on">Funnel</span><span class="chip">Constant</span><span class="chip">Custom</span></div>
+      </div>
+    </div>
+
+    <div class="stack"><svg id="stack" width="1060" height="404"></svg></div>
+  </section>
+
+  <aside class="rail">
+    <div class="ready"><i></i>Ready to train</div>
+    <p class="sub">Shape check passed: 128 × 384 in, 128 × 11 out.</p>
+    <dl>
+      <div class="kv"><dt>Trainable parameters</dt><dd>362,763</dd></div>
+      <div class="kv"><dt>Frozen encoder</dt><dd>22.7 M</dd></div>
+      <div class="kv stack2"><div class="row"><dt>Memory at batch 128</dt><dd>3.1 of 24 GB</dd></div><div class="mem"><i></i></div></div>
+      <div class="kv"><dt>Time per epoch, measured</dt><dd>18 s</dd></div>
+      <div class="kv"><dt>Expected run</dt><dd>About 4 min</dd></div>
+    </dl>
+    <div class="settings">
+      <b>Training settings</b>
+      <p>AdamW, learning rate 0.0003, batch 128, up to 20 epochs. Stops when dev F1 has not improved for 3 epochs.</p>
+      <a href="#">Edit settings</a>
+    </div>
+    <div class="train">
+      <button class="btn">Train model <kbd>T</kbd></button>
+      <p class="prev">Last run: <b>2 hidden layers</b>, 95.6% test accuracy</p>
+    </div>
+  </aside>
+</main>
+
+<script>
+(function(){
+  const svg = document.getElementById("stack");
+  const NS = "http://www.w3.org/2000/svg";
+  const el = (t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  const defs = el("defs", {});
+  defs.innerHTML = '<pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#E6E8EE"/><line x1="0" y1="0" x2="0" y2="8" stroke="#CDD1DA" stroke-width="3"/></pattern>';
+  const rows = [
+    { name: "Input", sub: "MiniLM-L6, frozen", units: 384, info: "384 values", detail: "Mean pooled", params: "frozen", kind: "in" },
+    { name: "Layer 1", sub: "Hidden", units: 512, info: "512 units", detail: "GELU, dropout 0.1", params: "197,120" },
+    { name: "Layer 2", sub: "Hidden", units: 256, info: "256 units", detail: "GELU, dropout 0.1", params: "131,328" },
+    { name: "Layer 3", sub: "Hidden", units: 128, info: "128 units", detail: "GELU, dropout 0.1", params: "32,896" },
+    { name: "Output", sub: "11 route labels", units: 11, info: "11 classes", detail: "Softmax", params: "1,419", kind: "out" }
+  ];
+  const cx = 470, maxW = 540, rowH = 46, gap = 34, y0 = 22;
+  el("text", { x: 0, y: 12, fill: "#8A90A0", "font-size": 12.5 }, "Layer");
+  el("text", { x: cx, y: 12, fill: "#8A90A0", "font-size": 12.5, "text-anchor": "middle" }, "Width drawn to scale");
+  el("text", { x: 770, y: 12, fill: "#8A90A0", "font-size": 12.5 }, "Size");
+  el("text", { x: 1050, y: 12, fill: "#8A90A0", "font-size": 12.5, "text-anchor": "end" }, "Parameters");
+  const w = (u) => Math.max(30, (maxW * u) / 512);
+  rows.forEach((r, i) => {
+    const y = y0 + i * (rowH + gap);
+    if (i < rows.length - 1) {
+      const w1 = w(r.units), w2 = w(rows[i + 1].units), y2 = y + rowH + gap;
+      el("polygon", { points: `${cx - w1 / 2},${y + rowH} ${cx + w1 / 2},${y + rowH} ${cx + w2 / 2},${y2} ${cx - w2 / 2},${y2}`, fill: "#ECEBFF", opacity: .75 });
+    }
+    const fill = r.kind === "in" ? "url(#hatch)" : r.kind === "out" ? "#181C25" : "#3B37E6";
+    el("rect", { x: cx - w(r.units) / 2, y, width: w(r.units), height: rowH, rx: 8, fill });
+    if (r.kind !== "out" && r.kind !== "in") el("text", { x: cx, y: y + 29, fill: "#fff", "font-size": 15, "font-weight": 700, "text-anchor": "middle" }, r.units);
+    if (r.kind === "in") el("text", { x: cx, y: y + 29, fill: "#5F6676", "font-size": 15, "font-weight": 700, "text-anchor": "middle" }, r.units);
+    el("text", { x: 0, y: y + 21, fill: "#181C25", "font-size": 15, "font-weight": 700 }, r.name);
+    el("text", { x: 0, y: y + 39, fill: "#5F6676", "font-size": 13 }, r.sub);
+    el("text", { x: 770, y: y + 21, fill: "#181C25", "font-size": 15, "font-weight": 600 }, r.info);
+    el("text", { x: 770, y: y + 39, fill: "#5F6676", "font-size": 13 }, r.detail);
+    el("text", { x: 1050, y: y + 29, fill: r.params === "frozen" ? "#8A90A0" : "#181C25", "font-size": 15, "font-weight": 600, "text-anchor": "end" }, r.params);
+  });
+})();
+</script>
+</body>
+</html>

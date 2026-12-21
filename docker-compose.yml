@@ -1,0 +1,48 @@
+# Mad Scientist's Model Factory
+#   docker compose up -d --build           start the app on http://127.0.0.1:8740
+#   docker compose run --rm msmf pytest    run the tests
+#   docker compose --profile dev up        also start the front-end dev server on http://127.0.0.1:5173
+
+name: msmf
+
+services:
+  msmf:
+    build: .
+    image: msmf:latest
+    init: true                      # reaps the training processes cleanly
+    shm_size: "2gb"
+    ports:
+      - "127.0.0.1:8740:8740"       # this computer only
+    environment:
+      MSMF_ALLOWED_ROOTS: /data
+    volumes:
+      - workspace:/workspace                      # datasets cache, pipelines, runs, checkpoints
+      - ${MSMF_DATA_DIR:-./data}:/data:ro         # your data, read only
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
+  web-dev:
+    profiles: ["dev"]
+    image: node:22-slim
+    working_dir: /web
+    command: sh -c "npm ci --no-audit --no-fund && npm run dev"
+    environment:
+      MSMF_API: http://msmf:8740
+      VITE_HOST: 0.0.0.0
+      VITE_POLL: "1"
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ./web:/web
+      - web-node-modules:/web/node_modules
+    depends_on:
+      - msmf
+
+volumes:
+  workspace:
+  web-node-modules:

@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, Pipeline Canvas</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --canvas:#E8EEEA; --dots:#C3CFC7; --ink:#1E2321; --muted:#5E6A64; --line:#D5DDD8; --paper:#FFFFFF; --side:#F6F8F7;
+    --src:#0E9384; --prep:#2E7CF6; --layer:#7A5AF8; --train:#E8772E; --eval:#D6406F; --export:#475467; --primary:#0B6E62;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;height:1000px;font-family:"Instrument Sans",system-ui,sans-serif;font-size:13.5px;line-height:1.4;color:var(--ink);overflow:hidden;display:grid;grid-template-rows:58px 1fr;grid-template-columns:240px 1fr 344px;background:var(--side)}
+  .top{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 18px;background:var(--paper);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:700;font-size:16px}
+  .crumb{color:var(--muted);font-size:14px}
+  .crumb b{color:var(--ink);font-weight:600}
+  .saved{color:var(--muted);font-size:12.5px;margin-left:6px}
+  .right{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .last{display:flex;align-items:center;gap:8px;color:var(--muted);margin-right:8px}
+  .last b{color:var(--ink)}
+  .btn{height:38px;padding:0 16px;border-radius:9px;border:1px solid var(--line);background:var(--paper);font:600 14px "Instrument Sans";display:flex;align-items:center;gap:8px;color:var(--ink)}
+  .btn.primary{background:var(--primary);border-color:var(--primary);color:#fff}
+  .btn.primary svg{fill:#fff}
+  .palette{background:var(--side);border-right:1px solid var(--line);padding:16px 14px;overflow:hidden}
+  .search{height:36px;border:1px solid var(--line);border-radius:9px;background:var(--paper);display:flex;align-items:center;padding:0 12px;color:#8C9892;margin-bottom:14px}
+  .group{margin-bottom:14px}
+  .group h4{font-size:12.5px;color:var(--muted);font-weight:600;margin-bottom:6px}
+  .item{display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;font-weight:500}
+  .item i{width:12px;height:12px;border-radius:3px;flex:none}
+  .item:hover{background:#EAEFEC}
+  .canvas{position:relative;background-color:var(--canvas);background-image:radial-gradient(var(--dots) 1.2px,transparent 1.3px);background-size:22px 22px;overflow:hidden}
+  #wires{position:absolute;inset:0;pointer-events:none}
+  .node{position:absolute;background:var(--paper);border:1.5px solid var(--ink);border-radius:12px;box-shadow:0 3px 0 rgba(30,35,33,.12)}
+  .node .hd{display:flex;align-items:center;gap:8px;padding:9px 12px;border-bottom:1px solid var(--line)}
+  .node .hd i{width:10px;height:10px;border-radius:3px}
+  .node .hd b{font-weight:600;font-size:14px}
+  .node .hd span{margin-left:auto;font-size:12px;color:var(--muted)}
+  .node .bd{padding:10px 12px;display:grid;gap:5px}
+  .kv{display:flex;justify-content:space-between;gap:12px}
+  .kv span{color:var(--muted)}
+  .kv b{font-weight:600;text-align:right}
+  .node.sel{border-color:var(--layer);box-shadow:0 0 0 4px rgba(122,90,248,.22),0 3px 0 rgba(30,35,33,.12)}
+  .tag{display:inline-flex;align-items:center;gap:6px;padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600}
+  .ok{background:#DDF3EC;color:#0B6E62}
+  .port{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--paper);border:2px solid var(--ink)}
+  .mini-step{display:flex;align-items:center;border:1px solid var(--line);border-radius:7px;overflow:hidden;margin-left:auto}
+  .mini-step em{font-style:normal;width:24px;text-align:center;color:var(--muted)}
+  .mini-step b{width:26px;text-align:center;border-left:1px solid var(--line);border-right:1px solid var(--line)}
+  .chip{position:absolute;transform:translate(-50%,-50%);background:var(--paper);border:1px solid var(--line);border-radius:999px;padding:2px 9px;font-size:12px;color:var(--muted);white-space:nowrap}
+  .zoom{position:absolute;left:16px;bottom:16px;display:flex;align-items:center;background:var(--paper);border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .zoom span{padding:7px 12px;border-right:1px solid var(--line);font-weight:500}
+  .zoom span:last-child{border:0}
+  .minimap{position:absolute;right:16px;bottom:16px;width:170px;height:112px;background:rgba(255,255,255,.8);border:1px solid var(--line);border-radius:9px}
+  .inspector{background:var(--paper);border-left:1px solid var(--line);padding:18px 20px;display:flex;flex-direction:column;gap:16px;overflow:hidden}
+  .ins-h{display:flex;align-items:center;gap:10px}
+  .ins-h h2{font-size:19px;font-weight:700}
+  .ins-p{color:var(--muted);font-size:13.5px}
+  .field label{display:block;font-weight:600;margin-bottom:7px}
+  .stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;overflow:hidden;height:40px}
+  .stepper span{width:40px;text-align:center;font-size:18px;color:var(--muted)}
+  .stepper b{width:52px;text-align:center;font-size:20px;border-left:1px solid var(--line);border-right:1px solid var(--line);line-height:40px}
+  .seg{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+  .seg span{flex:1;text-align:center;padding:8px 0;font-weight:500;color:var(--muted);border-right:1px solid var(--line)}
+  .seg span:last-child{border:0}
+  .seg span.on{background:#F0ECFF;color:#5B3FD6;font-weight:600}
+  .lrow{display:grid;grid-template-columns:24px 78px 1fr 64px;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+  .lrow .n{color:var(--muted);font-weight:600}
+  .inp{height:32px;border:1px solid var(--line);border-radius:7px;display:flex;align-items:center;padding:0 10px;font-weight:600}
+  .inp.sel{justify-content:space-between;font-weight:500}
+  .lhead{display:grid;grid-template-columns:24px 78px 1fr 64px;gap:8px;color:var(--muted);font-size:12px;padding-bottom:4px}
+  .toggle{display:flex;align-items:center;justify-content:space-between;padding:4px 0}
+  .sw{width:36px;height:20px;border-radius:999px;background:#CBD5D0;position:relative}
+  .sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff}
+  .sw.on{background:var(--layer)}
+  .sw.on::after{left:18px}
+  .sum{margin-top:auto;background:var(--side);border:1px solid var(--line);border-radius:10px;padding:12px 14px;display:grid;gap:6px}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="brand"><svg width="22" height="22" viewBox="0 0 22 22"><circle cx="4" cy="11" r="3" fill="#0E9384"/><circle cx="18" cy="5" r="3" fill="#7A5AF8"/><circle cx="18" cy="17" r="3" fill="#D6406F"/><path d="M7 11 C11 11 11 5 15 5 M7 11 C11 11 11 17 15 17" stroke="#1E2321" stroke-width="1.6" fill="none"/></svg>Workbench</div>
+  <div class="crumb">DARS routing / <b>Router MLP pipeline</b></div>
+  <span class="saved">Saved</span>
+  <div class="right">
+    <div class="last"><span>Last run 42 scored <b>96.5%</b> test accuracy</span></div>
+    <button class="btn">Check shapes</button>
+    <button class="btn primary"><svg width="12" height="12" viewBox="0 0 12 12"><path d="M2 1 L11 6 L2 11 Z"/></svg>Run pipeline</button>
+  </div>
+</div>
+
+<aside class="palette">
+  <div class="search">Search blocks</div>
+  <div class="group"><h4>Data</h4>
+    <div class="item"><i style="background:var(--src)"></i>Upload files</div>
+    <div class="item"><i style="background:var(--src)"></i>Folder on this PC</div>
+    <div class="item"><i style="background:var(--src)"></i>Recipe</div></div>
+  <div class="group"><h4>Prepare</h4>
+    <div class="item"><i style="background:var(--prep)"></i>Field map</div>
+    <div class="item"><i style="background:var(--prep)"></i>Split</div>
+    <div class="item"><i style="background:var(--prep)"></i>Text encoder</div></div>
+  <div class="group"><h4>Layers</h4>
+    <div class="item"><i style="background:var(--layer)"></i>Hidden layers</div>
+    <div class="item"><i style="background:var(--layer)"></i>Dropout</div>
+    <div class="item"><i style="background:var(--layer)"></i>Normalization</div>
+    <div class="item"><i style="background:var(--layer)"></i>Residual block</div>
+    <div class="item"><i style="background:var(--layer)"></i>Output</div></div>
+  <div class="group"><h4>Train and evaluate</h4>
+    <div class="item"><i style="background:var(--train)"></i>Trainer</div>
+    <div class="item"><i style="background:var(--eval)"></i>Evaluator</div>
+    <div class="item"><i style="background:var(--eval)"></i>Compare runs</div></div>
+  <div class="group"><h4>Export</h4>
+    <div class="item"><i style="background:var(--export)"></i>ONNX and INT8</div>
+    <div class="item"><i style="background:var(--export)"></i>JSON weights</div></div>
+</aside>
+
+<main class="canvas" id="cv">
+  <svg id="wires"></svg>
+
+  <div class="node" id="n1" style="left:36px;top:40px;width:272px">
+    <div class="hd"><i style="background:var(--src)"></i><b>Folder on this PC</b><span>Linked</span></div>
+    <div class="bd">
+      <div class="kv"><span>Path</span><b>DARS\data</b></div>
+      <div class="kv"><span>Files</span><b>6 JSONL</b></div>
+      <div class="kv"><span>Version</span><b>v3, hash 9f2c41</b></div>
+    </div>
+  </div>
+  <div class="node" id="n2" style="left:372px;top:40px;width:272px">
+    <div class="hd"><i style="background:var(--prep)"></i><b>Field map</b></div>
+    <div class="bd">
+      <div class="kv"><span>Input</span><b>request.text</b></div>
+      <div class="kv"><span>Predict</span><b>label, 11 classes</b></div>
+      <div class="kv"><span>Slice by</span><b>domain</b></div>
+    </div>
+  </div>
+  <div class="node" id="n3" style="left:708px;top:40px;width:272px">
+    <div class="hd"><i style="background:var(--prep)"></i><b>Split</b><span>From files</span></div>
+    <div class="bd">
+      <div class="kv"><span>Train, dev, test</span><b>97,324, 4,742, 1,200</b></div>
+      <div class="kv"><span>Extra evaluation sets</span><b>3</b></div>
+      <div class="kv"><span>Leakage check</span><b class="tag ok">No overlap</b></div>
+    </div>
+  </div>
+
+  <div class="node" id="n4" style="left:36px;top:300px;width:220px">
+    <div class="hd"><i style="background:var(--prep)"></i><b>Text encoder</b></div>
+    <div class="bd">
+      <div class="kv"><span>Model</span><b>MiniLM-L6</b></div>
+      <div class="kv"><span>Output</span><b>384 values</b></div>
+      <div class="kv"><span>Weights</span><b>Frozen</b></div>
+    </div>
+  </div>
+  <div class="node sel" id="n5" style="left:316px;top:262px;width:350px">
+    <div class="hd"><i style="background:var(--layer)"></i><b>Hidden layers</b><div class="mini-step"><em>−</em><b>3</b><em>+</em></div></div>
+    <svg id="neurons" width="346" height="190"></svg>
+  </div>
+  <div class="node" id="n6" style="left:726px;top:300px;width:220px">
+    <div class="hd"><i style="background:var(--layer)"></i><b>Output</b></div>
+    <div class="bd">
+      <div class="kv"><span>Classes</span><b>11</b></div>
+      <div class="kv"><span>Activation</span><b>Softmax</b></div>
+      <div class="kv"><span>Loss</span><b>Cross-entropy</b></div>
+    </div>
+  </div>
+
+  <div class="node" id="n7" style="left:36px;top:600px;width:272px">
+    <div class="hd"><i style="background:var(--train)"></i><b>Trainer</b><span class="tag ok">Finished</span></div>
+    <div class="bd">
+      <div class="kv"><span>Device</span><b>RTX 4090, bf16</b></div>
+      <div class="kv"><span>Stopped</span><b>Epoch 11, best 8</b></div>
+      <div class="kv"><span>Time</span><b>3 min 41 s</b></div>
+      <svg id="spark" width="246" height="46"></svg>
+    </div>
+  </div>
+  <div class="node" id="n8" style="left:372px;top:600px;width:316px">
+    <div class="hd"><i style="background:var(--eval)"></i><b>Evaluator</b><span>Test set</span></div>
+    <div class="bd" style="grid-template-columns:104px 1fr;column-gap:14px">
+      <svg id="cm" width="100" height="100"></svg>
+      <div style="display:grid;gap:5px;align-content:start">
+        <div class="kv"><span>Accuracy</span><b>96.5%</b></div>
+        <div class="kv"><span>Macro F1</span><b>0.943</b></div>
+        <div class="kv"><span>Weakest</span><b>mixed, 94.4%</b></div>
+        <div class="kv"><span>Gates</span><b class="tag ok">4 of 4 pass</b></div>
+      </div>
+    </div>
+  </div>
+  <div class="node" id="n9" style="left:742px;top:600px;width:238px">
+    <div class="hd"><i style="background:var(--export)"></i><b>Export</b></div>
+    <div class="bd">
+      <div class="kv"><span>ONNX INT8</span><b>96.3%, 5.4 ms</b></div>
+      <div class="kv"><span>JSON weights</span><b>Off</b></div>
+      <div class="kv"><span>Send to</span><b>DARS\models</b></div>
+    </div>
+  </div>
+
+  <div class="zoom"><span>−</span><span>100%</span><span>+</span><span>Fit</span></div>
+  <div class="minimap"><svg width="170" height="112" id="mm"></svg></div>
+</main>
+
+<aside class="inspector">
+  <div>
+    <div class="ins-h"><span class="tag" style="background:#F0ECFF;color:#5B3FD6">Layers</span><h2>Hidden layers</h2></div>
+    <p class="ins-p" style="margin-top:6px">Sits between the text encoder and the output. Each layer learns a smaller summary of the one before.</p>
+  </div>
+  <div class="field"><label>Number of layers</label><div class="stepper"><span>−</span><b>3</b><span>+</span></div></div>
+  <div class="field"><label>Shape</label><div class="seg"><span class="on">Funnel</span><span>Constant</span><span>Custom</span></div></div>
+  <div class="field">
+    <div class="lhead"><span></span><span>Units</span><span>Activation</span><span>Dropout</span></div>
+    <div class="lrow"><span class="n">1</span><div class="inp">512</div><div class="inp sel">GELU <span>▾</span></div><div class="inp">0.1</div></div>
+    <div class="lrow"><span class="n">2</span><div class="inp">256</div><div class="inp sel">GELU <span>▾</span></div><div class="inp">0.1</div></div>
+    <div class="lrow"><span class="n">3</span><div class="inp">128</div><div class="inp sel">GELU <span>▾</span></div><div class="inp">0.1</div></div>
+  </div>
+  <div>
+    <div class="toggle"><span>Layer normalization</span><i class="sw on"></i></div>
+    <div class="toggle"><span>Residual connections</span><i class="sw"></i></div>
+  </div>
+  <div class="field"><label>Dry run</label>
+    <p class="ins-p">20 batches on the real data took 0.5 s, about 18 s per epoch on the RTX 4090.</p>
+  </div>
+  <div class="sum">
+    <div class="kv"><span>Trainable parameters</span><b>362,763</b></div>
+    <div class="kv"><span>In, out</span><b>128 × 384, 128 × 128</b></div>
+    <div class="kv"><span>Memory at batch 128</span><b>3.1 GB</b></div>
+    <div class="kv"><span>Shapes</span><b class="tag ok">Checked</b></div>
+  </div>
+</aside>
+
+<script>
+(function () {
+  const W = window.WB, NS = "http://www.w3.org/2000/svg";
+  const mk = (svg, t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; svg.appendChild(e); return e; };
+  // neurons inside the hidden-layers node
+  const nv = document.getElementById("neurons");
+  const cols = [{ u: 384, n: 9, x: 34, c: "#B9C4BE", lab: "in 384" }, { u: 512, n: 12, x: 124, c: "#7A5AF8", lab: "512" }, { u: 256, n: 8, x: 214, c: "#7A5AF8", lab: "256" }, { u: 128, n: 5, x: 304, c: "#7A5AF8", lab: "128" }];
+  const pos = cols.map((col) => Array.from({ length: col.n }, (_, i) => [col.x, 82 - ((col.n - 1) * 12) / 2 + i * 12 + 6]));
+  for (let k = 0; k < cols.length - 1; k++) pos[k].forEach(([x1, y1]) => pos[k + 1].forEach(([x2, y2]) => mk(nv, "line", { x1, y1, x2, y2, stroke: "#7A5AF8", "stroke-opacity": 0.13, "stroke-width": 0.8 })));
+  pos.forEach((p, k) => p.forEach(([x, y]) => mk(nv, "circle", { cx: x, cy: y, r: 4.2, fill: k ? cols[k].c : "#fff", stroke: cols[k].c, "stroke-width": 1.4 })));
+  cols.forEach((c, k) => mk(nv, "text", { x: c.x, y: 176, "text-anchor": "middle", "font-size": 12.5, "font-weight": k ? 600 : 400, fill: k ? "#1E2321" : "#5E6A64", "font-family": "Instrument Sans" }, c.lab));
+  // dev F1 sparkline
+  const sp = document.getElementById("spark");
+  const f1 = W.history.devF1;
+  const d = f1.map((v, i) => (i ? "L" : "M") + (4 + i * 23.8).toFixed(1) + " " + (42 - ((v - 0.83) / 0.12) * 36).toFixed(1)).join(" ");
+  mk(sp, "path", { d, fill: "none", stroke: "#E8772E", "stroke-width": 2 });
+  mk(sp, "circle", { cx: 4 + 7 * 23.8, cy: 42 - ((f1[7] - 0.83) / 0.12) * 36, r: 3.5, fill: "#E8772E" });
+  mk(sp, "text", { x: 0, y: 10, "font-size": 11.5, fill: "#5E6A64", "font-family": "Instrument Sans" }, "Dev F1 by epoch");
+  // mini confusion matrix
+  const cm = document.getElementById("cm"), n = W.labels.length, s = 100 / n;
+  W.cm.forEach((row, i) => { const tot = row.reduce((a, b) => a + b, 0); row.forEach((v, j) => { const r = v / tot; const op = i === j ? 0.25 + 0.75 * r : Math.min(1, r * 9); if (v) mk(cm, "rect", { x: j * s, y: i * s, width: s - 0.6, height: s - 0.6, fill: i === j ? "#0B6E62" : "#D6406F", "fill-opacity": op }); else mk(cm, "rect", { x: j * s, y: i * s, width: s - 0.6, height: s - 0.6, fill: "#EEF2F0" }); }); });
+  // wires (after web fonts, so node sizes are final)
+  document.fonts.ready.then(() => {
+  const cv = document.getElementById("cv"), wires = document.getElementById("wires"), cb = cv.getBoundingClientRect();
+  wires.setAttribute("width", cb.width); wires.setAttribute("height", cb.height);
+  const r = (id) => { const b = document.getElementById(id).getBoundingClientRect(); return { l: b.left - cb.left, t: b.top - cb.top, r: b.right - cb.left, b: b.bottom - cb.top, w: b.width, h: b.height }; };
+  const port = (x, y) => { const p = document.createElement("i"); p.className = "port"; p.style.left = x - 6 + "px"; p.style.top = y - 6 + "px"; cv.appendChild(p); };
+  const chip = (x, y, t) => { const c = document.createElement("span"); c.className = "chip"; c.style.left = x + "px"; c.style.top = y + "px"; c.textContent = t; cv.appendChild(c); };
+  const side = (a, b, label) => { const A = r(a), B = r(b); const x1 = A.r, y1 = A.t + A.h / 2, x2 = B.l, y2 = B.t + B.h / 2, m = (x1 + x2) / 2;
+    mk(wires, "path", { d: `M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`, fill: "none", stroke: "#1E2321", "stroke-width": 1.6 }); port(x1, y1); port(x2, y2); if (label) chip(m, (y1 + y2) / 2 - 16, label); };
+  const down = (a, b, label) => { const A = r(a), B = r(b); const x1 = A.l + A.w / 2, y1 = A.b, x2 = B.l + B.w / 2, y2 = B.t, m = (y1 + y2) / 2;
+    mk(wires, "path", { d: `M${x1} ${y1} C${x1} ${m + 40} ${x2} ${m - 40} ${x2} ${y2}`, fill: "none", stroke: "#1E2321", "stroke-width": 1.6, "stroke-dasharray": "0" }); port(x1, y1); port(x2, y2); if (label) chip((x1 + x2) / 2, m, label); };
+  side("n1", "n2"); side("n2", "n3"); down("n3", "n4", "text and labels");
+  side("n4", "n5", "128 × 384"); side("n5", "n6", "128 × 128"); down("n6", "n7", "model");
+  side("n7", "n8"); side("n8", "n9");
+  // minimap
+  const mm = document.getElementById("mm"), sc = Math.min(162 / cb.width, 104 / cb.height);
+  ["n1","n2","n3","n4","n5","n6","n7","n8","n9"].forEach((id) => { const q = r(id); mk(mm, "rect", { x: q.l * sc + 4, y: q.t * sc + 4, width: q.w * sc, height: q.h * sc, rx: 2, fill: id === "n5" ? "#7A5AF8" : "#9AA8A1", opacity: id === "n5" ? .9 : .55 }); });
+  mk(mm, "rect", { x: 3, y: 3, width: 164, height: 106, rx: 6, fill: "none", stroke: "#0B6E62", "stroke-width": 1.5 });
+  });
+})();
+</script>
+</body>
+</html>

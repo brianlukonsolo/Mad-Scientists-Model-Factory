@@ -1,0 +1,38 @@
+[project]
+name = "msmf"
+version = "0.1.0"
+description = "Mad Scientist's Model Factory: build, train and evaluate machine learning models on a node canvas, locally."
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.32",
+  "python-multipart>=0.0.12",
+  "pydantic>=2.9",
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "pyarrow>=17",
+  "scipy>=1.13",
+  "scikit-learn>=1.5",
+  "safetensors>=0.4",
+  "nvidia-ml-py>=12",
+  # torch is installed separately so the CUDA build can be chosen:
+  #   uv pip install torch --index-url https://download.pytorch.org/whl/cu128
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[project.scripts]
+msmf = "msmf.cli:main"
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["msmf*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: trains a small model end to end"]
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]

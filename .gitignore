@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+build/
+
+# Front end
+web/node_modules/
+web/dist/
+
+# Workspaces, data and model files never belong in the repo
+workspace/
+data/*
+!data/README.md
+.env
+*.safetensors
+*.onnx
+*.parquet
+
+# Editors and OS
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

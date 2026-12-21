@@ -1,0 +1,264 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workbench, IDE</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="shared/data.js"></script>
+<style>
+  :root{
+    --chrome:#15171C; --side:#1A1D23; --editor:#1E2128; --panel:#1A1D23; --line:#2A2E37; --sel:#2A3040;
+    --text:#D8DCE3; --muted:#8A92A0; --faint:#5E6573; --violet:#B392F0; --mint:#6EE7B7; --amber:#F2C14E; --blue:#6CB6FF; --rose:#F38BA8;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{width:1600px;height:1000px;background:var(--chrome);color:var(--text);font-family:Geist,system-ui,sans-serif;font-size:13px;line-height:1.45;overflow:hidden;display:grid;grid-template-rows:40px 1fr 26px;grid-template-columns:48px 260px 1fr 300px}
+  .mono{font-family:"Geist Mono",monospace}
+  .titlebar{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 14px;border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:8px;font-weight:600}
+  .menu{display:flex;gap:16px;color:var(--muted)}
+  .cmd{margin:0 auto;width:460px;height:26px;border:1px solid var(--line);border-radius:6px;background:var(--side);display:flex;align-items:center;justify-content:space-between;padding:0 10px;color:var(--faint)}
+  .cmd kbd{font:11px "Geist Mono";color:var(--muted)}
+  .pill{display:flex;align-items:center;gap:7px;padding:3px 10px;border-radius:999px;background:var(--side);border:1px solid var(--line);color:var(--muted)}
+  .pill i{width:7px;height:7px;border-radius:50%;background:var(--mint)}
+  .activity{grid-row:2;grid-column:1;background:var(--chrome);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding-top:8px;gap:4px}
+  .act{width:48px;height:44px;display:grid;place-items:center;color:var(--faint);position:relative}
+  .act svg{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:1.6}
+  .act.on{color:var(--text)}
+  .act.on::before{content:"";position:absolute;left:0;top:8px;bottom:8px;width:2px;background:var(--violet)}
+  .explorer{grid-row:2;grid-column:2;background:var(--side);border-right:1px solid var(--line);padding:8px 0;overflow:hidden}
+  .explorer h3{font-size:12px;font-weight:600;color:var(--muted);padding:8px 14px 4px}
+  .t{display:flex;align-items:center;gap:7px;padding:3px 14px;white-space:nowrap}
+  .t .c{color:var(--faint);width:10px;font-size:10px}
+  .t.l1{padding-left:28px}.t.l2{padding-left:44px}
+  .t .ic{width:14px;height:14px;border-radius:3px;flex:none}
+  .t .meta{margin-left:auto;color:var(--faint);font-size:12px}
+  .t.on{background:var(--sel);box-shadow:inset 2px 0 0 var(--violet)}
+  .ok{color:var(--mint)}
+  .main{grid-row:2;grid-column:3;display:grid;grid-template-rows:36px 46px 1fr 300px;min-width:0;background:var(--editor)}
+  .tabs{display:flex;background:var(--chrome);border-bottom:1px solid var(--line)}
+  .tab{display:flex;align-items:center;gap:8px;padding:0 16px;border-right:1px solid var(--line);color:var(--muted)}
+  .tab.on{background:var(--editor);color:var(--text);box-shadow:inset 0 2px 0 var(--violet)}
+  .tab .x{color:var(--faint);margin-left:4px}
+  .toolbar{display:flex;align-items:center;gap:12px;padding:0 14px;border-bottom:1px solid var(--line)}
+  .toolbar label{color:var(--muted)}
+  .dd{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;display:flex;align-items:center;gap:20px;background:var(--side)}
+  .step{display:flex;align-items:center;height:28px;border:1px solid var(--line);border-radius:6px;overflow:hidden;background:var(--side)}
+  .step span{width:26px;text-align:center;color:var(--muted)}
+  .step b{width:30px;text-align:center;border-left:1px solid var(--line);border-right:1px solid var(--line);line-height:26px;font-weight:600}
+  .sp{flex:1}
+  .btn{height:28px;padding:0 12px;border-radius:6px;border:1px solid var(--line);background:var(--side);color:var(--text);font:500 13px Geist;display:flex;align-items:center;gap:8px}
+  .btn.primary{background:var(--violet);border-color:var(--violet);color:#1A1430;font-weight:600}
+  .btn kbd{font:11px "Geist Mono";opacity:.7}
+  .split{display:grid;grid-template-columns:480px 1fr;min-height:0}
+  .visual{border-right:1px solid var(--line);padding:12px 14px;overflow:hidden}
+  .vh{display:grid;grid-template-columns:22px 1fr 96px 80px;gap:8px;color:var(--faint);font-size:12px;padding:0 6px 6px;border-bottom:1px solid var(--line)}
+  .lr{display:grid;grid-template-columns:22px 1fr 96px 80px;gap:8px;align-items:center;padding:9px 6px;border-bottom:1px solid var(--line);border-radius:4px}
+  .lr .i{color:var(--faint)}
+  .lr .name b{display:block;font-weight:600}
+  .lr .name span{color:var(--muted);font-size:12px}
+  .lr .shape{color:var(--blue);font-size:12px}
+  .lr .pc{text-align:right}
+  .lr.sel{background:var(--sel);box-shadow:inset 2px 0 0 var(--violet)}
+  .wbar{height:4px;border-radius:2px;background:var(--violet);margin-top:6px;opacity:.85}
+  .add{margin-top:10px;padding:8px 6px;color:var(--muted);border:1px dashed var(--line);border-radius:6px;text-align:center}
+  .code{font:12.5px/20px "Geist Mono",monospace;padding:10px 0;overflow:hidden;white-space:pre}
+  .ln{display:inline-block;width:42px;text-align:right;padding-right:16px;color:var(--faint)}
+  .cl.cur{background:#252A35}
+  .k{color:var(--violet)}.s{color:var(--mint)}.n{color:var(--amber)}.cm{color:var(--faint)}.p{color:var(--muted)}
+  .bottom{border-top:1px solid var(--line);background:var(--panel);display:grid;grid-template-rows:34px 1fr;min-height:0}
+  .btabs{display:flex;align-items:center;gap:20px;padding:0 14px;border-bottom:1px solid var(--line);color:var(--muted)}
+  .btabs span.on{color:var(--text);box-shadow:inset 0 -1px 0 var(--violet);padding:9px 0}
+  .btabs .badge{background:var(--amber);color:#1A1D23;border-radius:8px;padding:0 6px;font-size:11px;font-weight:600;margin-left:4px}
+  .btabs .r{margin-left:auto}
+  .bgrid{display:grid;grid-template-columns:330px 1fr 280px;gap:0;min-height:0}
+  .bcol{padding:10px 14px;border-right:1px solid var(--line);overflow:hidden}
+  .bcol:last-child{border:0}
+  .bcol h4{font-weight:600;font-size:12.5px;color:var(--muted);margin-bottom:6px}
+  .f1row{display:grid;grid-template-columns:74px 1fr 44px;gap:8px;align-items:center;height:20.5px;font-size:12.5px}
+  .f1row .bar{height:6px;border-radius:3px;background:#262A33;overflow:hidden}
+  .f1row .bar i{display:block;height:100%;border-radius:3px}
+  .f1row b{text-align:right;font-weight:500}
+  .kv{display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)}
+  .kv span{color:var(--muted)}
+  .kv b{font-weight:500}
+  .inspector{background:var(--side);border-left:1px solid var(--line);padding:12px 16px;overflow:hidden;grid-row:2;grid-column:4}
+  .inspector h3{font-size:12px;font-weight:600;color:var(--muted);margin:14px 0 6px}
+  .inspector h3:first-child{margin-top:2px}
+  .big{font-size:26px;font-weight:600;letter-spacing:-.01em}
+  .shapes{font:12px/1.9 "Geist Mono",monospace;color:var(--muted)}
+  .shapes b{color:var(--blue);font-weight:500}
+  .delta{display:inline-block;padding:1px 7px;border-radius:5px;background:rgba(110,231,183,.12);color:var(--mint);font-weight:600}
+  .status{grid-column:1/-1;display:flex;align-items:center;gap:18px;padding:0 12px;background:#231C3A;color:#C9BEF0;font-size:12px}
+  .status span{display:flex;align-items:center;gap:6px}
+  .status .r{margin-left:auto}
+</style>
+</head>
+<body>
+<div class="titlebar">
+  <div class="brand"><svg width="18" height="18" viewBox="0 0 18 18"><rect x="1" y="2" width="16" height="3.4" rx="1.2" fill="#B392F0"/><rect x="4" y="7.3" width="10" height="3.4" rx="1.2" fill="#B392F0" opacity=".75"/><rect x="7" y="12.6" width="4" height="3.4" rx="1.2" fill="#B392F0" opacity=".5"/></svg>Workbench</div>
+  <div class="menu"><span>File</span><span>Edit</span><span>View</span><span>Run</span><span>Help</span></div>
+  <div class="cmd"><span>Search files, runs and commands</span><kbd>Ctrl K</kbd></div>
+  <div class="pill"><i></i>RTX 4090 idle, 0.4 of 24 GB</div>
+</div>
+
+<div class="activity">
+  <div class="act on"><svg viewBox="0 0 24 24"><path d="M4 5h6l2 2h8v12H4z"/></svg></div>
+  <div class="act"><svg viewBox="0 0 24 24"><path d="M3 18 L8 10 L12 14 L17 6 L21 8"/></svg></div>
+  <div class="act"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="7" height="7"/><rect x="13" y="4" width="7" height="7"/><rect x="4" y="13" width="7" height="7"/><rect x="13" y="13" width="7" height="7"/></svg></div>
+  <div class="act"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg></div>
+  <div class="act" style="margin-top:auto;margin-bottom:6px"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></div>
+</div>
+
+<aside class="explorer">
+  <h3>DARS routing</h3>
+  <div class="t"><span class="c">▾</span>Datasets</div>
+  <div class="t l1"><span class="c">▾</span><i class="ic" style="background:#2F6F5E"></i>dars-routing<span class="meta">v3</span></div>
+  <div class="t l2 mono">train.jsonl<span class="meta">97,324</span></div>
+  <div class="t l2 mono">dev.jsonl<span class="meta">4,742</span></div>
+  <div class="t l2 mono">test.jsonl<span class="meta">1,200</span></div>
+  <div class="t l2 mono">acceptance.jsonl<span class="meta">1,200</span></div>
+  <div class="t l2 mono">challenge.jsonl<span class="meta">600</span></div>
+  <div class="t l2 mono">field.jsonl<span class="meta">400</span></div>
+  <div class="t"><span class="c">▾</span>Models</div>
+  <div class="t l1 on"><i class="ic" style="background:#6B4FB8"></i>router_mlp.model<span class="meta">3 layers</span></div>
+  <div class="t l1"><i class="ic" style="background:#6B4FB8;opacity:.55"></i>router_linear.model</div>
+  <div class="t l1"><i class="ic" style="background:#6B4FB8;opacity:.55"></i>minilm_finetune.model</div>
+  <div class="t"><span class="c">▾</span>Runs</div>
+  <div class="t l1"><span class="ok">●</span>42, 3 layers<span class="meta">96.5%</span></div>
+  <div class="t l1"><span class="ok">●</span>41, 2 layers<span class="meta">95.6%</span></div>
+  <div class="t l1"><span class="ok">●</span>40, 4 layers<span class="meta">96.3%</span></div>
+  <div class="t l1"><span style="color:var(--rose)">●</span>39, linear<span class="meta">89.2%</span></div>
+  <div class="t l1"><span class="ok">●</span>38, MiniLM<span class="meta">96.1%</span></div>
+  <div class="t"><span class="c">▸</span>Exports</div>
+  <div class="t"><span class="c">▸</span>Recipes</div>
+</aside>
+
+<section class="main">
+  <div class="tabs">
+    <div class="tab on"><i class="ic" style="width:10px;height:10px;border-radius:2px;background:#6B4FB8"></i>router_mlp.model<span class="x">×</span></div>
+    <div class="tab">dars-routing v3<span class="x">×</span></div>
+    <div class="tab">Run 42 report<span class="x">×</span></div>
+  </div>
+  <div class="toolbar">
+    <label>Template</label><div class="dd">MLP<span style="color:var(--faint)">▾</span></div>
+    <label style="margin-left:6px">Hidden layers</label><div class="step"><span>−</span><b>3</b><span>+</span></div>
+    <label style="margin-left:6px">Shape</label><div class="dd">Funnel<span style="color:var(--faint)">▾</span></div>
+    <div class="sp"></div>
+    <button class="btn">Check shapes</button>
+    <button class="btn">Dry run</button>
+    <button class="btn primary">Train <kbd>F5</kbd></button>
+  </div>
+  <div class="split">
+    <div class="visual">
+      <div class="vh"><span></span><span>Layer</span><span>Output shape</span><span style="text-align:right">Parameters</span></div>
+      <div id="layers"></div>
+      <div class="add">Add hidden layer</div>
+    </div>
+    <div class="code" id="code"></div>
+  </div>
+  <div class="bottom">
+    <div class="btabs"><span>Training</span><span class="on">Evaluation</span><span>Problems<span class="badge">1</span></span><span>Log</span><span class="r">Run 42, test set, 1,200 rows</span></div>
+    <div class="bgrid">
+      <div class="bcol"><h4>F1 by label</h4><div id="f1"></div></div>
+      <div class="bcol"><h4>Loss by epoch</h4><svg id="loss" width="360" height="200"></svg></div>
+      <div class="bcol">
+        <h4>Summary</h4>
+        <div class="kv"><span>Accuracy</span><b>96.5% (1,158 of 1,200)</b></div>
+        <div class="kv"><span>Macro F1</span><b>0.943 ± 0.010</b></div>
+        <div class="kv"><span>Clarified at 0.62</span><b>161 (13.4%)</b></div>
+        <h4 style="margin-top:12px">By domain</h4>
+        <div class="kv"><span>assembly</span><b>97.7%</b></div>
+        <div class="kv"><span>experts</span><b>96.9%</b></div>
+        <div class="kv"><span>mixed</span><b style="color:var(--amber)">94.4%</b></div>
+        <div class="kv"><span>staff</span><b>96.8%</b></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<aside class="inspector">
+  <h3>Model</h3>
+  <div class="big">362,763</div>
+  <div style="color:var(--muted)">trainable parameters, encoder frozen</div>
+  <h3>Resources at batch 128</h3>
+  <div class="kv"><span>GPU memory</span><b>3.1 GB</b></div>
+  <div class="kv"><span>Time per epoch</span><b>18 s</b></div>
+  <div class="kv"><span>Expected run</span><b>About 4 min</b></div>
+  <h3>Shapes</h3>
+  <div class="shapes">input   <b>[128, 384]</b><br>layer 1 <b>[128, 512]</b><br>layer 2 <b>[128, 256]</b><br>layer 3 <b>[128, 128]</b><br>output  <b>[128, 11]</b></div>
+  <h3>Training settings</h3>
+  <div class="kv"><span>Optimizer</span><b>AdamW, 3e-4</b></div>
+  <div class="kv"><span>Epochs</span><b>Up to 20</b></div>
+  <div class="kv"><span>Early stopping</span><b>Dev F1, 3</b></div>
+  <div class="kv"><span>Precision</span><b>bf16</b></div>
+  <div class="kv"><span>Seed</span><b class="mono">20261220</b></div>
+  <h3>Compared with run 41</h3>
+  <p><span class="delta">+0.9 points</span> test accuracy with one more hidden layer. McNemar p = 0.03.</p>
+  <h3>Problems</h3>
+  <p style="color:var(--amber)">3 near-duplicate messages between dev and test.</p>
+</aside>
+
+<div class="status">
+  <span>dars-routing v3</span><span>router_mlp.model</span><span>Python 3.12, PyTorch 2.7.1+cu128</span>
+  <span class="r">Queue empty</span><span>Ln 11, Col 16</span><span>YAML</span>
+</div>
+
+<script>
+(function () {
+  const W = window.WB, NS = "http://www.w3.org/2000/svg";
+  // visual layer table
+  const L = [
+    ["Input", "MiniLM-L6, frozen, mean pooled", "[128, 384]", "frozen", 384, false],
+    ["Hidden 1", "512 units, GELU, dropout 0.1", "[128, 512]", "197,120", 512, false],
+    ["Hidden 2", "256 units, GELU, dropout 0.1", "[128, 256]", "131,328", 256, true],
+    ["Hidden 3", "128 units, GELU, dropout 0.1", "[128, 128]", "32,896", 128, false],
+    ["Output", "11 labels, softmax", "[128, 11]", "1,419", 11, false]
+  ];
+  document.getElementById("layers").innerHTML = L.map(([n, d, s, p, u, sel], i) =>
+    `<div class="lr${sel ? " sel" : ""}"><span class="i mono">${i}</span><div class="name"><b>${n}</b><span>${d}</span><div class="wbar" style="width:${Math.max(4, (u / 512) * 100)}%;${i === 0 ? "background:#4A5060" : ""}"></div></div><span class="shape mono">${s}</span><span class="pc mono" style="${p === "frozen" ? "color:var(--faint)" : ""}">${p}</span></div>`).join("");
+  // yaml
+  const y = [
+    ['<span class="cm"># router_mlp.model, used by runs 40 to 42</span>'],
+    ['<span class="k">task</span><span class="p">:</span> <span class="s">multiclass</span>'],
+    ['<span class="k">input</span><span class="p">:</span>'],
+    ['  <span class="k">kind</span><span class="p">:</span> <span class="s">text</span>'],
+    ['  <span class="k">encoder</span><span class="p">:</span> <span class="s">minilm-l6</span>'],
+    ['  <span class="k">freeze</span><span class="p">:</span> <span class="s">all</span>'],
+    ['<span class="k">hidden</span><span class="p">:</span>'],
+    ['  <span class="p">-</span> <span class="k">units</span><span class="p">:</span> <span class="n">512</span>'],
+    ['    <span class="k">activation</span><span class="p">:</span> <span class="s">gelu</span>'],
+    ['    <span class="k">dropout</span><span class="p">:</span> <span class="n">0.1</span>'],
+    ['  <span class="p">-</span> <span class="k">units</span><span class="p">:</span> <span class="n">256</span>', true],
+    ['    <span class="k">activation</span><span class="p">:</span> <span class="s">gelu</span>', true],
+    ['    <span class="k">dropout</span><span class="p">:</span> <span class="n">0.1</span>', true],
+    ['  <span class="p">-</span> <span class="k">units</span><span class="p">:</span> <span class="n">128</span>'],
+    ['    <span class="k">activation</span><span class="p">:</span> <span class="s">gelu</span>'],
+    ['    <span class="k">dropout</span><span class="p">:</span> <span class="n">0.1</span>'],
+    ['<span class="k">norm</span><span class="p">:</span> <span class="s">layer</span>'],
+    ['<span class="k">head</span><span class="p">:</span>'],
+    ['  <span class="k">classes</span><span class="p">:</span> <span class="n">11</span>'],
+    ['<span class="k">loss</span><span class="p">:</span>'],
+    ['  <span class="k">kind</span><span class="p">:</span> <span class="s">cross_entropy</span>'],
+    ['  <span class="k">label_smoothing</span><span class="p">:</span> <span class="n">0.05</span>'],
+    ['  <span class="k">class_weights</span><span class="p">:</span> <span class="s">balanced</span>']
+  ];
+  document.getElementById("code").innerHTML = y.map(([t, cur], i) => `<div class="cl${cur ? " cur" : ""}"><span class="ln">${i + 1}</span>${t}</div>`).join("");
+  // f1 by label
+  const pc = [...W.perClass].sort((a, b) => a.f1 - b.f1);
+  document.getElementById("f1").innerHTML = pc.map((c) => `<div class="f1row"><span>${c.label}</span><div class="bar"><i style="width:${((c.f1 - 0.85) / 0.15) * 100}%;background:${c.f1 < 0.93 ? "#F2C14E" : "#6EE7B7"}"></i></div><b class="mono">${c.f1.toFixed(3)}</b></div>`).join("");
+  // loss chart
+  const s = document.getElementById("loss"), mk = (t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt != null) e.textContent = txt; s.appendChild(e); };
+  const X0 = 34, X1 = 350, Y0 = 170, Y1 = 8, sx = (e) => X0 + ((e - 1) / 10) * (X1 - X0), sy = (v) => Y0 + (v / 1.1) * (Y1 - Y0);
+  [0, 0.5, 1].forEach((v) => { mk("line", { x1: X0, x2: X1, y1: sy(v), y2: sy(v), stroke: "#2A2E37" }); mk("text", { x: X0 - 6, y: sy(v) + 4, "text-anchor": "end", fill: "#5E6573", "font-size": 11, "font-family": "Geist Mono" }, v); });
+  [1, 3, 5, 7, 9, 11].forEach((e) => mk("text", { x: sx(e), y: Y0 + 18, "text-anchor": "middle", fill: "#5E6573", "font-size": 11, "font-family": "Geist Mono" }, e));
+  mk("line", { x1: sx(8), x2: sx(8), y1: Y1, y2: Y0, stroke: "#B392F0", "stroke-dasharray": "3 3" });
+  mk("text", { x: sx(8) + 4, y: Y1 + 10, fill: "#B392F0", "font-size": 11 }, "best, epoch 8");
+  const path = (vals, c, dash) => mk("path", { d: vals.map((v, i) => (i ? "L" : "M") + sx(i + 1) + " " + sy(v)).join(" "), fill: "none", stroke: c, "stroke-width": 2, "stroke-dasharray": dash || "" });
+  path(W.history.trainLoss, "#6CB6FF"); path(W.history.devLoss, "#F2C14E", "5 3");
+  mk("text", { x: X1, y: sy(0.083) + 16, "text-anchor": "end", fill: "#6CB6FF", "font-size": 11.5 }, "train");
+  mk("text", { x: X1, y: sy(0.181) - 8, "text-anchor": "end", fill: "#F2C14E", "font-size": 11.5 }, "dev");
+})();
+</script>
+</body>
+</html>

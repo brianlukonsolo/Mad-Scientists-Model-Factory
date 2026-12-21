@@ -1,0 +1,48 @@
+# syntax=docker/dockerfile:1.7
+# Mad Scientist's Model Factory: one image with the API, the training worker and the built front end.
+
+# ---------- 1. Build the front end ----------
+FROM node:22-slim AS web
+WORKDIR /web
+COPY web/package.json web/package-lock.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
+COPY web/ ./
+RUN npm run typecheck && npm run build
+
+# ---------- 2. Python with PyTorch for CUDA 12.8 ----------
+FROM python:3.12-slim AS app
+COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    UV_LINK_MODE=copy \
+    MSMF_WORKSPACE=/workspace \
+    MSMF_ALLOWED_ROOTS=/data \
+    MSMF_WEB_DIST=/app/web/dist \
+    NVIDIA_VISIBLE_DEVICES=all \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility
+
+WORKDIR /app
+
+# PyTorch first: it is the largest layer and changes least often.
+ARG TORCH_VERSION=2.11.0
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system "torch==${TORCH_VERSION}" --index-url https://download.pytorch.org/whl/cu128
+
+COPY pyproject.toml README.md ./
+COPY msmf/ msmf/
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv pip install --system -e ".[dev]"
+
+COPY tests/ tests/
+COPY --from=web /web/dist web/dist
+
+RUN mkdir -p /workspace /data
+VOLUME ["/workspace"]
+EXPOSE 8740
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8740/api/system', timeout=4)" || exit 1
+
+# Listens on every interface inside the container; docker-compose.yml publishes it on 127.0.0.1 only.
+CMD ["msmf", "up", "--host", "0.0.0.0", "--port", "8740"]
