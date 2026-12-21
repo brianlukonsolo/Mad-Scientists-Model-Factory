@@ -1,0 +1,13 @@
+{
+  "total_nonblank_source_lines": 9907,
+  "languages": {
+    "Dockerfile": 44,
+    "YAML": 55,
+    "Python": 6161,
+    "TOML": 52,
+    "TypeScript / TSX": 3249,
+    "CSS": 346
+  },
+  "method": "Nonblank lines in tracked Python, TS/TSX, CSS, YAML, TOML and Dockerfile; excludes docs, mockups, tests and data. Includes comments.",
+  "source_commit": "fbacd2f79e1d4fc98c828cf858ed687ce9b329b4"
+}

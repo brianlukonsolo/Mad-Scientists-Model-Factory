@@ -1,3 +1,27 @@
+<!-- PROJECT-SHOWCASE -->
+## 🌐 [Explore the live site](https://brianlukonsolo.github.io/Mad-Scientists-Model-Factory/)
+
+![MSFF — Mad Scientist’s Model Factory](docs/site/logo.png)
+
+### 🧪 A visual model factory, available as source
+
+Build, train, evaluate and export models on a node canvas, or operate the same factory through MCP. The source-owned application and its Docker setup are in this repository.
+
+**📊 9,907 nonblank source lines** across Python, TypeScript/TSX, CSS, YAML, TOML and Dockerfile. [Counting method and breakdown](docs/site/source-stats.json).
+
+![Canvas, training and evaluation documentation overview](docs/site/overview.gif)
+
+*🔁 Thirty-second looping montage of the three application screenshots already supplied in this repository. These are documentation images, not a fresh runtime recording or a production benchmark.*
+
+### 🖼️ Explore the interface
+
+| Canvas | Training | Evaluation |
+|---|---|---|
+| [![Canvas](docs/canvas.jpg)](https://brianlukonsolo.github.io/Mad-Scientists-Model-Factory/#screenshots) | [![Training](docs/training.jpg)](https://brianlukonsolo.github.io/Mad-Scientists-Model-Factory/#screenshots) | [![Evaluation](docs/report.jpg)](https://brianlukonsolo.github.io/Mad-Scientists-Model-Factory/#screenshots) |
+
+---
+<!-- /PROJECT-SHOWCASE -->
+
 <div align="center">
 
 # 🧪 Mad Scientist's Model Factory
