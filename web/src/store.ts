@@ -1,11 +1,24 @@
 import { create } from "zustand";
 import {
-  api, ApiError, FINAL, type Config, type DatasetSummary, type DryRun, type EvalBundle, type Estimate, type Layer, type Manifest,
-  type Pipeline, type Run, type RunEvent, type RunSummary, type SystemInfo,
+  api, ApiError, FINAL, followJob, type Config, type DatasetSummary, type DryRun, type EvalBundle, type Estimate, type Exports, type Job, type JobRef,
+  type Layer, type Manifest, type Pipeline, type Run, type RunEvent, type RunSummary, type SystemInfo, type Template,
 } from "./api";
 
 export type NodeId = "data" | "fields" | "split" | "features" | "layers" | "output" | "trainer" | "evaluator" | "export";
-export type DrawerTab = "training" | "evaluation" | "runs";
+export type DrawerTab = "training" | "evaluation" | "runs" | "card" | "jobs";
+
+/** Starting points per model family, matching TEMPLATE_DEFAULTS in msmf/models/spec.py. */
+export const TEMPLATE_TRAIN: Record<Template, Partial<Config["train"]>> = {
+  linear: { lr: 1e-3, batch_size: 128, epochs: 30, patience: 4, warmup: 0.05 },
+  mlp: { lr: 3e-4, batch_size: 128, epochs: 20, patience: 3, warmup: 0.05 },
+  textcnn: { lr: 1e-3, batch_size: 64, epochs: 15, patience: 3, warmup: 0.05 },
+  transformer: { lr: 3e-5, batch_size: 32, epochs: 5, patience: 2, warmup: 0.1 },
+  image: { lr: 3e-4, batch_size: 64, epochs: 15, patience: 3, warmup: 0.05 },
+};
+export const TEMPLATE_NAME: Record<Template, string> = {
+  linear: "Linear", mlp: "Dense network", textcnn: "Text CNN", transformer: "Transformer fine-tune", image: "Image CNN",
+};
+export const isDense = (t: Template | undefined) => t === "linear" || t === "mlp";
 
 export const DEFAULT_LAYOUT: Record<NodeId, { x: number; y: number }> = {
   data: { x: 0, y: 0 }, fields: { x: 413, y: 0 }, split: { x: 826, y: 0 },
@@ -63,6 +76,8 @@ interface State {
   drawerTab: DrawerTab;
   reportSet: string;
   toast: { text: string; kind: "info" | "error" } | null;
+  jobs: Job[];
+  exports: Exports | null;
 
   init: () => Promise<void>;
   setConfig: (fn: (c: Config) => void) => void;
@@ -78,6 +93,11 @@ interface State {
   setDrawer: (open: boolean, tab?: DrawerTab) => void;
   setReportSet: (s: string) => void;
   notify: (text: string, kind?: "info" | "error") => void;
+  setTemplate: (t: Template) => void;
+  refreshJobs: () => Promise<void>;
+  /** Follow a background job; resolves with the finished job and refreshes the jobs list. */
+  track: (ref: JobRef) => Promise<Job>;
+  refreshExports: () => Promise<void>;
 }
 
 let saveTimer: number | undefined;
@@ -87,6 +107,7 @@ let socket: WebSocket | null = null;
 let pollTimer: number | undefined;
 let toastTimer: number | undefined;
 let started = false;
+let tick = 0;
 
 export const useStore = create<State>((set, get) => {
   const scheduleSave = () => {
@@ -128,7 +149,7 @@ export const useStore = create<State>((set, get) => {
 
   const finishRun = async (id: number) => {
     const [run, runs, system] = await Promise.all([api.run(id), api.runs(), api.system()]);
-    set({ activeRun: run, runs, system });
+    set({ activeRun: run, runs, system, exports: null });
     scheduleEstimate(); // a finished run knows the exact feature width
     if (run.status === "done" || run.status === "stopped") {
       try {
@@ -136,6 +157,7 @@ export const useStore = create<State>((set, get) => {
         const sets = Object.keys(ev.sets);
         set({ evaluation: ev, reportSet: sets.includes("test") ? "test" : sets[0] ?? "test" });
       } catch { /* no evaluation written */ }
+      void get().refreshExports();
     }
   };
 
@@ -177,16 +199,17 @@ export const useStore = create<State>((set, get) => {
     ready: false, error: null, system: null, pipeline: null, config: null, layout: {}, saveState: "saved", selected: "layers",
     datasets: [], manifest: null, estimate: null, estimateError: null, dryrun: null, dryrunBusy: false,
     runs: [], activeRun: null, events: [], evaluation: null, drawerOpen: false, drawerTab: "training", reportSet: "test", toast: null,
+    jobs: [], exports: null,
 
     init: async () => {
       if (started) return;
       started = true;
       try {
-        const [system, pipelines, datasets, runs] = await Promise.all([api.system(), api.pipelines(), api.datasets(), api.runs()]);
+        const [system, pipelines, datasets, runs, jobs] = await Promise.all([api.system(), api.pipelines(), api.datasets(), api.runs(), api.jobs().catch(() => [])]);
         const pipeline = pipelines[0];
         let manifest: Manifest | null = null;
         if (pipeline.config.dataset_id) manifest = await api.dataset(pipeline.config.dataset_id).catch(() => null);
-        set({ system, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, manifest, ready: true,
+        set({ system, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, jobs, manifest, ready: true,
               selected: manifest ? "layers" : "data" });
         scheduleEstimate();
         const latest = runs[0];
@@ -194,6 +217,8 @@ export const useStore = create<State>((set, get) => {
         if (latest && (latest.status === "running" || latest.status === "queued")) set({ drawerOpen: true });
         window.setInterval(async () => {
           try { set({ system: await api.system() }); } catch { /* server restarting */ }
+          // Agents start jobs over MCP too, so keep the list fresh while anything is working.
+          if (get().jobs.some((j) => j.status === "queued" || j.status === "running") || ++tick % 10 === 0) void get().refreshJobs();
         }, 3000);
       } catch (e) {
         set({ error: e instanceof ApiError ? e.message : `Cannot reach the MSMF server. Start it with "msmf up". (${(e as Error).message})` });
@@ -294,6 +319,32 @@ export const useStore = create<State>((set, get) => {
       window.clearTimeout(toastTimer);
       set({ toast: { text, kind } });
       toastTimer = window.setTimeout(() => set({ toast: null }), kind === "error" ? 8000 : 4000);
+    },
+
+    setTemplate: (t) => get().setConfig((c) => {
+      const was = c.model.template;
+      c.model.template = t;
+      if (t === "mlp" && !c.model.hidden.length) c.model.hidden = [{ units: 256, activation: "gelu", dropout: 0.1 }];
+      // Pretrained families need very different learning rates, so switching family resets the trainer to that family's defaults.
+      if (!(isDense(was) && isDense(t))) Object.assign(c.train, TEMPLATE_TRAIN[t]);
+    }),
+
+    refreshJobs: async () => {
+      try { set({ jobs: await api.jobs() }); } catch { /* server restarting */ }
+    },
+
+    track: async (ref) => {
+      void get().refreshJobs();
+      const upd = (j: Job) => set((s) => ({ jobs: s.jobs.some((x) => x.id === j.id) ? s.jobs.map((x) => (x.id === j.id ? { ...x, ...j } : x)) : [j, ...s.jobs] }));
+      const job = await followJob(ref.job_id, upd);
+      void get().refreshJobs();
+      return job;
+    },
+
+    refreshExports: async () => {
+      const run = get().activeRun;
+      if (!run || !["done", "stopped"].includes(run.status)) return set({ exports: null });
+      try { set({ exports: await api.exports(run.id) }); } catch { set({ exports: null }); }
     },
   };
 });

@@ -16,9 +16,14 @@ COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
+    UV_HTTP_TIMEOUT=300 \
+    UV_CONCURRENT_DOWNLOADS=4 \
     MSMF_WORKSPACE=/workspace \
     MSMF_ALLOWED_ROOTS=/data \
     MSMF_WEB_DIST=/app/web/dist \
+    HF_HOME=/models/huggingface \
+    TORCH_HOME=/models/torch \
+    TOKENIZERS_PARALLELISM=false \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
@@ -27,7 +32,7 @@ WORKDIR /app
 # PyTorch first: it is the largest layer and changes least often.
 ARG TORCH_VERSION=2.11.0
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system "torch==${TORCH_VERSION}" --index-url https://download.pytorch.org/whl/cu128
+    uv pip install --system "torch==${TORCH_VERSION}" torchvision --index-url https://download.pytorch.org/whl/cu128
 
 COPY pyproject.toml README.md ./
 COPY msmf/ msmf/
@@ -37,12 +42,13 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY tests/ tests/
 COPY --from=web /web/dist web/dist
 
-RUN mkdir -p /workspace /data
-VOLUME ["/workspace"]
+RUN mkdir -p /workspace /data /models
+VOLUME ["/workspace", "/models"]
 EXPOSE 8740
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8740/api/system', timeout=4)" || exit 1
 
 # Listens on every interface inside the container; docker-compose.yml publishes it on 127.0.0.1 only.
+# The web app is at /, the REST API at /api, and the MCP server (Streamable HTTP) at /mcp.
 CMD ["msmf", "up", "--host", "0.0.0.0", "--port", "8740"]

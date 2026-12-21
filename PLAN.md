@@ -447,6 +447,7 @@ Each milestone ends with something usable.
 | **M4 Export** | safetensors, ONNX, INT8 with parity, JSON weights, model card, playground, send to project | An INT8 export loads in a fresh Python process and matches the report |
 | **M5 Text models** | Text CNN, transformer fine-tune with layer truncation and freezing, D.A.R.S. recipe, golden test | The golden test passes for the D.A.R.S. intent model and the MiniLM router |
 | **M6 Extend** | Sweeps, image classification, plugins | As needed |
+| **M7 Agents** | MCP server over the same Factory as the canvas, background jobs, synthetic data, public downloads, dataset and model cards, BOTIS proxy | An agent builds, evaluates, documents and exports a model with tools alone |
 
 ### Status on 2026-12-21
 
@@ -458,6 +459,22 @@ Each milestone ends with something usable.
 - **M3 mostly done.** Full report for every evaluation set and a runs table for comparison. Not built yet: quality gates,
   side-by-side compare of two reports, and a filterable error explorer (the report lists the 30 most confident mistakes).
 - Tested end to end in the browser on the D.A.R.S. JSONL data (`request.text` to `mode`, sliced by `domain`): about 12 seconds per run on the RTX 4090.
+
+### Status on 2026-12-21, version 0.2.0
+
+- **M3 done** except the canvas side-by-side report compare. Gates, golden tests and temperature-scaled calibration run at the
+  end of every run. `msmf_compare_runs` gives a paired bootstrap interval and McNemar's exact test, `msmf_get_errors` is the
+  filterable error explorer (MCP only for now), and `msmf_evaluate_run` scores another dataset.
+- **M4 done** except "send to project". ONNX (fp32) and dynamic INT8 with parity checks over up to 2,000 test rows, JSON weights,
+  a zip package whose own `predict.py` is run once in a fresh process, a model card regenerated from the run, and a try-it box.
+- **M5 done** except the D.A.R.S. recipe. Sentence embeddings, character n-grams, Text CNN, and transformer fine-tuning with
+  layer freezing (no layer truncation). The D.A.R.S. golden test still needs a live run on that data, which needs the GPU.
+- **M6 done** except plugins: Optuna sweeps (dev only, median pruning) and image classification with five torchvision backbones.
+- **M7 done.** 36 MCP tools with annotations, resources, a prompt and a built-in guide; template, LLM, tabular and copula
+  generators; Hugging Face, OpenML, Kaggle and URL downloads with licence and size checks; dataset cards; background jobs.
+  BOTIS AI Agent Engine has an optional secured proxy for the tools (`lib/msmf`, `--profile msmf`).
+- **Not built:** resume a stopped run, multi-label classification, LLM fine-tuning, object detection, plugins, stdio transport.
+- **Tests (Docker):** 24 fast, 5 slow end-to-end trainings and 1 network test with a real pretrained model, all passing; ruff clean.
 
 ---
 

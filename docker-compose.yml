@@ -1,5 +1,5 @@
 # Mad Scientist's Model Factory
-#   docker compose up -d --build           start the app on http://127.0.0.1:8740
+#   docker compose up -d --build           start the app on http://127.0.0.1:8740 (MCP at /mcp)
 #   docker compose run --rm msmf pytest    run the tests
 #   docker compose --profile dev up        also start the front-end dev server on http://127.0.0.1:5173
 
@@ -15,8 +15,18 @@ services:
       - "127.0.0.1:8740:8740"       # this computer only
     environment:
       MSMF_ALLOWED_ROOTS: /data
+      MSMF_LLM_URL: ${MSMF_LLM_URL:-http://host.docker.internal:11434/v1}   # local LLM for synthetic text
+      MSMF_LLM_MODEL: ${MSMF_LLM_MODEL:-qwen3:8b}
+      MSMF_MCP_TOKEN: ${MSMF_MCP_TOKEN:-}         # optional bearer token for /mcp
+      MSMF_DOWNLOAD_MAX_GB: ${MSMF_DOWNLOAD_MAX_GB:-5}
+      HF_TOKEN: ${HF_TOKEN:-}                     # only for gated Hugging Face datasets
+      KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
+      KAGGLE_KEY: ${KAGGLE_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"       # reach Ollama or llama.cpp on this computer
     volumes:
       - workspace:/workspace                      # datasets cache, pipelines, runs, checkpoints
+      - models:/models                            # downloaded pretrained models (Hugging Face, torchvision)
       - ${MSMF_DATA_DIR:-./data}:/data:ro         # your data, read only
     deploy:
       resources:
@@ -45,4 +55,5 @@ services:
 
 volumes:
   workspace:
+  models:
   web-node-modules:

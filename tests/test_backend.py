@@ -41,8 +41,7 @@ def data_dir(tmp_path: Path) -> Path:
     d.mkdir(parents=True)
     for name, n, seed in (("train", 600, 1), ("dev", 120, 2), ("test", 150, 3), ("holdout", 80, 4)):
         with open(d / f"{name}.jsonl", "w", encoding="utf-8") as f:
-            for r in make_rows(n, seed):
-                f.write(json.dumps(r) + "\n")
+            f.writelines(json.dumps(r) + "\n" for r in make_rows(n, seed))
     (d / "config.json").write_text(json.dumps({"note": "not data"}))
     return d
 

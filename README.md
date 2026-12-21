@@ -2,17 +2,19 @@
 
 # 🧪 Mad Scientist's Model Factory
 
-**Build, train and evaluate machine learning models on a node canvas. On your own GPU, in Docker.**
+**Build, train, evaluate, document and ship machine learning models on a node canvas. On your own GPU, in Docker.**
+**And everything you can do on the canvas, an AI agent can do too: MSMF is a full MCP server.** 🤖
 
-Point it at your data ➜ map the columns ➜ stack the layers ➜ press **Run pipeline** ➜ read the report. 🎉
+Get data ➜ check it ➜ pick a model ➜ press **Run pipeline** ➜ read the report ➜ export a tested package. 🎉
 
 ![Docker](https://img.shields.io/badge/runs%20in-Docker-2496ED?logo=docker&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.11-EE4C2C?logo=pytorch&logoColor=white)
 ![CUDA](https://img.shields.io/badge/CUDA-12.8-76B900?logo=nvidia&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-API-009688?logo=fastapi&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Status](https://img.shields.io/badge/milestone-M3%20of%20M6-7A5AF8)
+![MCP](https://img.shields.io/badge/MCP-36%20tools-7A5AF8)
+![ONNX](https://img.shields.io/badge/exports-ONNX%20%2B%20INT8-005CED?logo=onnx&logoColor=white)
+![Version](https://img.shields.io/badge/version-0.2.0-E8772E)
 ![Local only](https://img.shields.io/badge/data-stays%20on%20your%20machine-0B6E62)
 
 <img src="docs/canvas.jpg" alt="The MSMF canvas: data, field map, split, features, hidden layers drawn to scale, output, trainer, evaluator and export blocks wired together" width="900">
@@ -25,8 +27,9 @@ Point it at your data ➜ map the columns ➜ stack the layers ➜ press **Run p
 
 | | | |
 |---|---|---|
-| ✨ [What it does](#-what-it-does) | 🚀 [Quick start](#-quick-start) | 📂 [Getting your data in](#-getting-your-data-in) |
-| 🧠 [The hidden layers block](#-the-hidden-layers-block) | 🏋️ [Training](#%EF%B8%8F-training) | 📊 [The evaluation report](#-the-evaluation-report) |
+| ✨ [What it does](#-what-it-does) | 🚀 [Quick start](#-quick-start) | 🤖 [For AI agents (MCP)](#-for-ai-agents-mcp) |
+| 📂 [Getting your data in](#-getting-your-data-in) | 🧠 [Picking a model](#-picking-a-model) | 🏋️ [Training](#%EF%B8%8F-training) |
+| 📊 [The evaluation report](#-the-evaluation-report) | 📦 [Export and model cards](#-export-and-model-cards) | ⚙️ [Settings](#%EF%B8%8F-settings) |
 | 🐳 [Docker cheat sheet](#-docker-cheat-sheet) | 💾 [Where things live](#-where-things-live) | 🛠️ [Developing MSMF](#%EF%B8%8F-developing-msmf) |
 | 🧯 [Troubleshooting](#-troubleshooting) | 🗺️ [Roadmap](#%EF%B8%8F-roadmap) | 🗂️ [Project layout](#%EF%B8%8F-project-layout) |
 
@@ -38,20 +41,20 @@ Every step of a model is a **block** on the canvas, colored by what it does. Cli
 
 | | Block | What you do there |
 |:-:|---|---|
-| 🟩 | **Data source** | Link a folder or file, or drop files in. CSV, TSV, JSONL, JSON and Parquet. |
+| 🟩 | **Data source** | Link files (CSV, TSV, JSONL, JSON, Parquet, or image folders), upload them, **generate synthetic data**, or **download** from Hugging Face, OpenML or a URL. |
 | 🟩 | **Field map** | Pick the input columns, the column to predict, and an optional *slice* (like `domain`) to break results down by. MSMF suggests all three. |
-| 🟦 | **Split** | Keep your train / dev / test files, or make a seeded random split that keeps label balance and keeps groups together. Run **data checks** for leaks and rare labels. |
-| 🟦 | **Features** | Text becomes TF-IDF words and phrases, numbers get scaled, categories get one-hot encoded. |
-| 🟪 | **Hidden layers** | 0 to 12 layers, each **drawn to scale**. Presets, funnel or constant shape, units, activation and dropout per layer. |
+| 🟦 | **Split** | Keep your train / dev / test files, or make a seeded random split that keeps label balance and keeps groups together. **Data checks** find leaks, near-copies, conflicting labels and rare classes. |
+| 🟦 | **Features** | TF-IDF on words, characters or both, or **sentence embeddings**. Numbers get scaled, categories one-hot encoded. |
+| 🟪 | **Model** | Five families: linear, dense network, text CNN, **transformer fine-tune** and image CNN. Dense layers are **drawn to scale**. |
 | 🟪 | **Output** | One unit per label (softmax) or one number (regression). Class balancing and label smoothing. |
-| 🟧 | **Trainer** | AdamW, warm-up and cosine decay, bf16 on the GPU, early stopping. Live curves while it runs. |
-| 🟥 | **Evaluator** | A full report for dev, test and every extra evaluation set. |
-| ⬛ | **Export** | Every run saves weights and everything needed to reload them. ONNX and INT8 arrive in M4. |
+| 🟧 | **Trainer** | AdamW, warm-up and cosine decay, bf16 on the GPU, early stopping, a time limit, and **sweeps** with Optuna. Live curves while it runs. |
+| 🟥 | **Evaluator** | A full report for dev, test and every extra set, plus **gates**, **golden tests** and **calibrated confidence**. |
+| ⬛ | **Export** | **ONNX** and **INT8** checked against PyTorch, a tested zip **package**, a **model card**, and a box to try the model. |
 
 ```mermaid
 flowchart LR
     A[📁 Data source] --> B[🏷️ Field map] --> C[✂️ Split]
-    C --> D[🔤 Features] --> E[🧠 Hidden layers] --> F[🎯 Output]
+    C --> D[🔤 Features] --> E[🧠 Model] --> F[🎯 Output]
     F --> G[🏋️ Trainer] --> H[📊 Evaluator] --> I[📦 Export]
     classDef src fill:#0E9384,stroke:#1E2321,color:#fff
     classDef prep fill:#2E7CF6,stroke:#1E2321,color:#fff
@@ -81,6 +84,7 @@ flowchart LR
 | 🐳 **Docker Desktop** with the WSL 2 backend | Runs MSMF | `docker compose version` |
 | 🟢 **NVIDIA GPU + recent driver** | Fast training (CPU works too, just slower) | `nvidia-smi` |
 | 🔌 **GPU support in Docker** | Lets the container see the GPU | Docker Desktop includes it on Windows |
+| 🦙 *Optional:* **Ollama** or another local LLM | Only for LLM-written synthetic data | `ollama list` |
 
 ### 2️⃣ Tell MSMF where your data is
 
@@ -101,7 +105,7 @@ MSMF_DATA_DIR=C:/Users/you/Documents/datasets
 > `C:\Users\you\Documents\GitHub\AI-Discussion-Engine\DARS\data` is linked as `/data/AI-Discussion-Engine/DARS/data`.
 
 > [!TIP]
-> Skip this step and MSMF uses the `data/` folder in this repo. Drop files there, or upload them in the app.
+> Skip this step and MSMF uses the `data/` folder in this repo. Or skip files altogether: generate or download a dataset in the app.
 
 ### 3️⃣ Start it
 
@@ -122,18 +126,62 @@ You land on the factory floor. Click **Data source**, link a folder, and the res
 
 ---
 
+## 🤖 For AI agents (MCP)
+
+MSMF is a complete **MCP server** at `http://127.0.0.1:8740/mcp`. An agent can do every step an engineer would: find or make data, check it, design a model, train it, read the evaluation, compare runs, tune, write the model card and export a tested package. The agent and the canvas share one workspace, so you can **watch an agent build a model live** on the canvas. 👀
+
+```powershell
+claude mcp add --transport http msmf http://127.0.0.1:8740/mcp
+```
+
+| Step | Tools |
+|---|---|
+| 🧭 Start here | `msmf_guide` · `msmf_status` |
+| 📥 Get data | `msmf_link_dataset` · `msmf_search_datasets` · `msmf_download_dataset` · `msmf_generate_dataset` · `msmf_write_rows` · `msmf_finalize_dataset` |
+| 🔍 Check it | `msmf_get_dataset` · `msmf_preview_rows` · `msmf_check_dataset` · `msmf_get_dataset_card` |
+| 📐 Design | `msmf_list_model_types` · `msmf_create_pipeline` · `msmf_update_pipeline` · `msmf_estimate` |
+| 🏋️ Train | `msmf_train` · `msmf_get_run` · `msmf_stop_run` · `msmf_start_sweep` |
+| 📊 Evaluate | `msmf_get_evaluation` · `msmf_get_errors` · `msmf_compare_runs` · `msmf_evaluate_run` · `msmf_predict` |
+| 📝📦 Document and ship | `msmf_update_model_card` · `msmf_get_model_card` · `msmf_export_model` |
+
+Slow work returns a run or job id at once; agents poll with `wait_seconds`. The server also offers guide and card **resources** and a **Build a text classifier** prompt.
+
+* 🔐 Set `MSMF_MCP_TOKEN` to require a bearer token.
+* 🐝 **BOTIS AI Agent Engine** ships a secured proxy for these tools (`--profile msmf`), so Hive agents can build models too.
+* 📘 Full reference, workflow, limits and tips: **[docs/MCP.md](docs/MCP.md)**.
+
+---
+
 ## 📂 Getting your data in
+
+The **Data source** block has three tabs: **My files**, **Generate** and **Download**.
 
 ### 🔗 Link a folder (recommended)
 
-In the **Data source** block, type or **Browse** to a path under `/data`, for example `/data/my-project/data`, and press **Link data**.
+Type or **Browse** to a path under `/data`, for example `/data/my-project/data`, and press **Link data**.
 
 * Your files are **never changed**. MSMF reads them and keeps a fast Parquet cache in its workspace.
 * Linking the same files again reuses the same dataset version. Changed files make a new version (`v2`, `v3` …).
+* 🖼️ Image folders laid out as `label/picture.jpg` become image datasets.
 
 ### 📤 Or upload files
 
 Drag files onto the drop zone. Uploads are stored in the workspace volume.
+
+### 🧪 Generate synthetic data
+
+| Kind | Makes | Good for |
+|---|---|---|
+| 🧩 **Patterns** | Text from templates like `(hi\|hello) [there] {name}`, with typo noise | Fast, exact labels. Dev and test use held-out templates, so scores mean something. |
+| 🦙 **Local LLM** | Natural, varied text from Ollama or llama.cpp, with optional self-checking | Realistic phrasing. Runs on your machine. |
+| 📋 **Table** | Rows from distributions, safe formulas and labelling rules | Tabular models and stress tests |
+| 🪞 **Copy** | New rows shaped like a real table (Gaussian copula) | More rows, or a shareable look-alike |
+
+Press **Preview** to see examples first. Every synthetic dataset is marked synthetic, records its recipe and seed, and keeps dev and test rows out of train. 🧼
+
+### 🌍 Download a public dataset
+
+Search **Hugging Face** or **OpenML**, or paste a **URL**. MSMF shows the licence, gated status and size before downloading, records the exact source and revision, and caps downloads at `MSMF_DOWNLOAD_MAX_GB`. Kaggle works over MCP when you set `KAGGLE_USERNAME` and `KAGGLE_KEY`.
 
 ### 🏷️ How files become splits
 
@@ -146,16 +194,28 @@ Drag files onto the drop zone. Uploads are stored in the workspace volume.
 | a single record, or different columns | ⏭️ skipped, and the app tells you why |
 | one file with no split names | 🎲 a pool that MSMF splits for you (80 / 10 / 10, seeded) |
 
-Nested JSON gets flattened, so `{"request": {"text": "…"}}` shows up as a `request.text` column. 🪆
+Nested JSON gets flattened, so `{"request": {"text": "…"}}` shows up as a `request.text` column. 🪆 Every dataset gets a **dataset card**: source, licence, columns, label counts and caveats.
 
 > [!TIP]
 > Need a folder outside `MSMF_DATA_DIR`? Add another read-only mount under `volumes:` in `docker-compose.yml`, then add its container path under **Folders MSMF may read** in the Data source block.
 
 ---
 
-## 🧠 The hidden layers block
+## 🧠 Picking a model
 
-The star of the canvas. Every hidden layer is a bar **whose width is proportional to its number of units**, joined by tapered connectors, so you can *see* the shape of the network.
+Pick a family at the top of the **Model** panel, or drag one from the palette. The canvas redraws the stack for that family.
+
+| | Family | Reads | Best when |
+|:-:|---|---|---|
+| 📏 | **Linear** | text, numbers, categories | Always first: the baseline every other model must beat |
+| 🧱 | **Dense network** | text, numbers, categories | The workhorse. Hidden layers over TF-IDF or sentence embeddings |
+| 🔍 | **Text CNN** | text | Thousands of rows, short texts, learns its own word vectors |
+| 🤗 | **Transformer fine-tune** | text | Highest accuracy on text. Fine-tunes a pretrained encoder such as `all-MiniLM-L6-v2` |
+| 🖼️ | **Image CNN** | images | Fine-tunes ResNet, EfficientNet, ConvNeXt or MobileNet |
+
+### 🧱 The dense layer stack
+
+Every hidden layer is a bar **whose width is proportional to its number of units**, joined by tapered connectors, so you can *see* the shape of the network.
 
 | Control | What it does |
 |---|---|
@@ -166,7 +226,7 @@ The star of the canvas. Every hidden layer is a bar **whose width is proportiona
 | Layer norm / batch norm, skip connections | Stabilize deeper stacks |
 | 🔍 **Check shapes** | Pushes real batches through the model on the GPU and measures time per batch, time per epoch and peak memory |
 
-The block also shows **trainable parameters** and a **memory estimate**, and warns you when the model is big enough to memorize your data. ⚠️
+Every family shows **trainable parameters** and a **memory estimate**, and warns you when the model is big enough to memorize your data. ⚠️ Switching family resets the trainer to good defaults for it (a transformer gets a small learning rate, few epochs and 10% warm-up).
 
 ---
 
@@ -178,9 +238,11 @@ The block also shows **trainable parameters** and a **memory estimate**, and war
 * 📈 Loss, dev macro F1, speed and GPU load update live.
 * 🏆 The epoch with the best dev score is saved, and training stops early when it stops improving (you set the patience).
 * ⏹️ **Stop training** finishes the current step, then still evaluates the best checkpoint so far.
-* 🧯 If the GPU runs out of memory, the run fails with a suggested smaller batch size instead of crashing the app.
+* 🧯 If the GPU runs out of memory, MSMF halves the batch and carries on.
+* ⏱️ **Time limit** caps a run's wall time.
+* 🎲 **Sweep** (in the Trainer panel) tunes learning rate and size with Optuna. Trials only ever see dev, and the best one opens when it's done.
 
-| Setting | Default |
+| Setting | Default (dense network) |
 |---|---|
 | Optimizer | AdamW, learning rate `3e-4`, weight decay `0.01` |
 | Schedule | 5% warm-up, then cosine decay |
@@ -200,16 +262,57 @@ Pick any evaluation set at the top: dev, test, or one of your extra sets.
 | 🎯 Classification | 📏 Regression |
 |---|---|
 | Accuracy and macro F1 with 95% bootstrap intervals | MAE with a 95% interval, RMSE, R² |
-| Balanced accuracy, log loss, top-3 accuracy | Error histogram |
-| Confusion matrix (hover for counts) | Predicted against true |
-| Precision, recall and F1 per label | Error per slice |
-| Accuracy per slice (like `domain`) | Largest errors |
-| Calibration: does 80% confident mean 80% right? | |
+| The majority **baseline** to beat | Error histogram |
+| Balanced accuracy, log loss, top-3 accuracy | Predicted against true |
+| Confusion matrix (hover for counts) | Error per slice |
+| Precision, recall and F1 per label | Largest errors |
+| Accuracy per slice (like `domain`) | |
+| Calibration before and after **temperature scaling** | |
 | **Answer or ask**: accuracy when the model only answers above a confidence threshold | |
 | The most confident mistakes, with their text | |
 | Latency for one row on the CPU and the GPU | |
 
-The **Runs** tab lists every run side by side: layers, dataset, test accuracy, macro F1, epochs and time, with the best one marked. 🏅
+Then make the evaluator strict: ✨
+
+* 🚦 **Gates**: pass marks such as *macro F1 ≥ 0.85 on test* or *recall of `refund` ≥ 0.9*. A failed gate is flagged on the run and in the model card.
+* 🥇 **Golden tests**: inputs that must always come out right, checked after every run.
+* 🔁 **Score on another dataset**: train on synthetic, then test on real, hand-checked rows.
+* ⚖️ **Compare runs** (over MCP): a paired bootstrap and McNemar's test say whether B is really better than A.
+
+The **Runs** tab lists every run side by side, with the best one marked. 🏅
+
+---
+
+## 📦 Export and model cards
+
+The **Export** block turns a finished run into something you can ship.
+
+| Format | What you get | How it's checked |
+|---|---|---|
+| ⚡ **ONNX** | fp32 model for ONNX Runtime | Label agreement and largest difference against PyTorch on up to 2,000 test rows, plus latency |
+| 🗜️ **INT8** | About 4× smaller | The same checks |
+| 🧾 **JSON** | Dense weights as plain JSON | For engines without ONNX Runtime |
+| 🎁 **Package** | A zip: model, preprocessing, labels, `predict.py`, model card, `requirements.txt`, `SHA256SUMS` | MSMF runs the package's own `predict.py` once to prove it works |
+
+* 🧪 **Try the model**: type an input, see the label and calibrated confidence.
+* 📝 **Model card**: generated from the run itself (data, training, scores with intervals, gates, golden tests, calibration, export checks). You add intended use, limitations and the rest in the Export panel. Read it in the **Model card** tab.
+
+---
+
+## ⚙️ Settings
+
+All optional, in `.env`:
+
+| Setting | What it does |
+|---|---|
+| `MSMF_DATA_DIR` | Your data folder, mounted read only at `/data` |
+| `MSMF_LLM_URL`, `MSMF_LLM_MODEL` | Local LLM for synthetic text (default Ollama on this computer, `qwen3:8b`) |
+| `MSMF_LLM_ALLOWED_HOSTS` | Hosts the LLM generator may call (local only by default) |
+| `MSMF_MCP_TOKEN` | Require a bearer token on `/mcp` |
+| `MSMF_MCP_ALLOWED_HOSTS` | `Host` headers `/mcp` accepts (DNS-rebinding protection) |
+| `HF_TOKEN` | Gated Hugging Face datasets |
+| `KAGGLE_USERNAME`, `KAGGLE_KEY` | Kaggle downloads |
+| `MSMF_DOWNLOAD_MAX_GB` | Download size cap (default 5) |
 
 ---
 
@@ -220,12 +323,15 @@ The **Runs** tab lists every run side by side: layers, dataset, test accuracy, m
 | 🚀 Start (and rebuild if code changed) | `docker compose up -d --build` |
 | ⏹️ Stop | `docker compose down` |
 | 📜 Watch the logs | `docker compose logs -f msmf` |
-| 🧪 Run the tests | `docker compose run --rm msmf pytest` |
+| 🧪 Run the fast tests (seconds) | `docker compose run --rm msmf pytest` |
+| 🏋️ Run the training tests (a few minutes) | `docker compose run --rm msmf pytest -m "slow and not network"` |
+| 🌍 Run the pretrained-model tests (downloads a small model) | `docker compose run --rm msmf pytest -m network` |
 | 🎮 Check the GPU inside the container | `docker compose exec msmf nvidia-smi` |
 | 🐚 Open a shell inside | `docker compose exec msmf bash` |
 | 🔥 Front-end dev server with hot reload | `docker compose --profile dev up` ➜ http://127.0.0.1:5173 |
+| 🤖 Connect Claude Code | `claude mcp add --transport http msmf http://127.0.0.1:8740/mcp` |
 | 💾 Back up the workspace | `docker run --rm -v msmf_workspace:/w -v ${PWD}:/b alpine tar czf /b/msmf-workspace.tgz -C /w .` |
-| 🧹 Delete everything MSMF stored | `docker compose down -v` ⚠️ removes all datasets, runs and checkpoints |
+| 🧹 Delete everything MSMF stored | `docker compose down -v` ⚠️ removes all datasets, runs, checkpoints and downloaded models |
 
 ---
 
@@ -234,7 +340,8 @@ The **Runs** tab lists every run side by side: layers, dataset, test accuracy, m
 | What | Where | Notes |
 |---|---|---|
 | 📁 Your data | `MSMF_DATA_DIR` ➜ `/data` | Read only, never modified |
-| 🗄️ Workspace | Docker volume `msmf_workspace` ➜ `/workspace` | Dataset caches, pipelines, runs, checkpoints. Lives inside Docker, outside OneDrive. |
+| 🗄️ Workspace | Docker volume `msmf_workspace` ➜ `/workspace` | Datasets, pipelines, runs, jobs and exports. Lives inside Docker, outside OneDrive. |
+| 🤗 Pretrained models | Docker volume `msmf_models` ➜ `/models` | Hugging Face and torchvision downloads, reused across runs |
 | ⚙️ Allowed folders | `/workspace/settings.json` | Edited from the Data source block |
 
 Each run gets its own folder, `/workspace/runs/00001`:
@@ -250,6 +357,8 @@ Each run gets its own folder, `/workspace/runs/00001`:
 ├── labels.json              🏷️ label order
 ├── training.json            📝 settings and per-epoch history
 ├── eval/                    📊 one report and one predictions file per set
+├── exports/                 📦 ONNX, INT8, JSON, the package zip and exports.json
+├── card.json                📝 the parts of the model card you wrote
 └── logs/train.log           📜
 ```
 
@@ -260,24 +369,29 @@ Each run gets its own folder, `/workspace/runs/00001`:
 ```mermaid
 flowchart LR
     UI[🖥️ React canvas<br/>web/] -- REST + WebSocket --> API[⚡ FastAPI<br/>msmf/api]
-    API -- starts, one at a time --> W[🏋️ Training worker<br/>msmf/train/worker.py]
-    W -- metrics.jsonl --> API
+    AG[🤖 AI agent] -- MCP /mcp --> API
+    API --> F[🏭 Factory<br/>msmf/service.py]
+    F -- one run at a time --> W[🏋️ Training worker<br/>msmf/train/worker.py]
+    F -- background jobs --> J[⏱️ Job runner<br/>msmf/tasks.py]
     W -- checkpoints, reports --> WS[(💾 /workspace)]
-    API -- reads --> WS
-    API -- reads only --> D[(📁 /data)]
+    J -- datasets, exports --> WS
+    F -- reads only --> D[(📁 /data)]
     classDef ui fill:#2E7CF6,color:#fff,stroke:#1E2321
     classDef api fill:#0B6E62,color:#fff,stroke:#1E2321
     classDef w fill:#E8772E,color:#fff,stroke:#1E2321
+    classDef ag fill:#7A5AF8,color:#fff,stroke:#1E2321
     class UI ui
-    class API api
-    class W w
+    class API,F api
+    class W,J w
+    class AG ag
 ```
 
-* 🧩 The API never trains. Every run is its own process, so a crash or out-of-memory error can't take the app down.
+* 🏭 The canvas and the MCP server call the same `Factory`, so both always agree.
+* 🧩 The API never trains. Every run and every slow job is its own process, so a crash or out-of-memory error can't take the app down.
 * 📄 Files are the source of truth: no database, just JSON and Parquet in the workspace.
 * 🔥 `docker compose --profile dev up` runs Vite with hot reload in a Node container and proxies API calls to the `msmf` service.
 * 🔁 Changed Python code? `docker compose up -d --build` rebuilds in seconds, because PyTorch sits in its own cached layer.
-* ✅ The test suite covers layer maths, features, splits, metrics and one full training run on the CPU (about 10 seconds).
+* ✅ Tests: 24 fast tests (data, synthetic generators, checks, metrics, gates, jobs and the MCP server over HTTP), 5 slow end-to-end trainings (dense, text CNN, image, sweep, export and package), and 1 network test (embeddings and transformer with a real pretrained model).
 
 ---
 
@@ -298,7 +412,19 @@ Paths are inside the container. Use `/data/...`, not `C:\...`. To reach another 
 <details>
 <summary>💥 <b>"The GPU ran out of memory"</b></summary>
 
-Halve the batch size in the Trainer block, or use fewer or narrower layers. **Check shapes** shows the peak memory before you train.
+MSMF halves the batch automatically. If it still fails, use fewer or narrower layers, a shorter `max_length` for a transformer, or a smaller image size. **Check shapes** shows the peak memory before you train.
+</details>
+
+<details>
+<summary>🦙 <b>"Could not reach the LLM"</b> when generating</summary>
+
+Start Ollama (or llama.cpp) on this computer and pull the model, for example `ollama pull qwen3:8b`. To use another server, set `MSMF_LLM_URL` and add its host to `MSMF_LLM_ALLOWED_HOSTS`. Pattern, table and copy generators need no LLM.
+</details>
+
+<details>
+<summary>🤖 <b>An agent gets 401 or 421 from /mcp</b></summary>
+
+401: `MSMF_MCP_TOKEN` is set, so send `Authorization: Bearer <token>`. 421: the `Host` header isn't allowed. Connect with `127.0.0.1`, `localhost` or `host.docker.internal`, or add the name to `MSMF_MCP_ALLOWED_HOSTS`.
 </details>
 
 <details>
@@ -310,7 +436,7 @@ Change the left side of `"127.0.0.1:8740:8740"` in `docker-compose.yml`, for exa
 <details>
 <summary>🐢 <b>The first build is slow</b></summary>
 
-It downloads PyTorch with CUDA once. Later builds reuse that layer, so they're quick.
+It downloads PyTorch with CUDA once. Later builds reuse that layer, so they're quick. The first transformer or embeddings run also downloads its pretrained model once into the `msmf_models` volume.
 </details>
 
 ---
@@ -321,11 +447,13 @@ It downloads PyTorch with CUDA once. Later builds reuse that layer, so they're q
 |:-:|---|---|
 | ✅ | **M0 Skeleton** | App, workspace, canvas, GPU status |
 | ✅ | **M1 Data** | Link and upload, profiling, field map, splits, data checks |
-| ✅ | **M2 Model and train** | Linear and MLP, to-scale layer stack, estimates, Check shapes, queued GPU runs, live curves, stop *(resume still to come)* |
-| 🟡 | **M3 Evaluate** | Full report and run list ✅ · quality gates and side-by-side report compare 🔜 |
-| 🔜 | **M4 Export** | ONNX, INT8 with parity checks, model card, playground |
-| 🔜 | **M5 Text models** | Sentence embeddings, Text CNN, transformer fine-tuning, a golden test for D.A.R.S. |
-| 🔜 | **M6 Extend** | Sweeps, image classification, plugins |
+| ✅ | **M2 Model and train** | Linear and dense networks, to-scale layer stack, estimates, Check shapes, queued GPU runs, live curves, stop |
+| ✅ | **M3 Evaluate** | Full report, run list, gates, golden tests, calibration, compare runs, score other datasets |
+| ✅ | **M4 Export** | ONNX, INT8 with parity checks, tested package, model card, try-it box |
+| ✅ | **M5 Text models** | Sentence embeddings, character n-grams, Text CNN, transformer fine-tuning |
+| ✅ | **M6 Extend** | Sweeps, image classification, synthetic data, public downloads |
+| ✅ | **M7 Agents** | MCP server with 36 tools, background jobs, guide, resources and prompts, BOTIS proxy |
+| 🔜 | **Next** | Multi-label classification, resume a stopped run, side-by-side report compare on the canvas, plugins |
 
 The full plan, with every decision and its reason, is in 📘 [PLAN.md](PLAN.md). The six original design mockups are in 🎨 [mockups/](mockups/).
 
@@ -338,17 +466,24 @@ Mad-Scientists-Model-Factory/
 ├── 🐳 Dockerfile              front-end build + Python/PyTorch image
 ├── 🐳 docker-compose.yml      app, GPU, volumes, dev profile
 ├── 📘 PLAN.md                 the build plan
+├── 🤖 AGENTS.md               rules for coding agents working on this repo
+├── docs/MCP.md                🤖 the agent reference
 ├── msmf/                      🐍 back end
-│   ├── api/app.py             ⚡ HTTP + WebSocket API, serves the front end
-│   ├── data/                  📂 reading files, datasets, splits, checks
-│   ├── models/                🧠 pipeline spec, features, layer table, PyTorch builder
-│   ├── train/                 🏋️ worker, run queue, Check shapes
-│   └── eval/metrics.py        📊 classification and regression reports
+│   ├── api/app.py             ⚡ HTTP + WebSocket API, mounts /mcp, serves the front end
+│   ├── mcp_server.py          🤖 the 36 MCP tools, resources and prompts
+│   ├── service.py             🏭 the Factory: one API for the canvas and agents
+│   ├── jobs.py, tasks.py      ⏱️ background jobs in their own processes
+│   ├── data/                  📂 files, datasets, splits, checks, synthetic data, downloads
+│   ├── models/                🧠 pipeline spec, features, layer table, model builder
+│   ├── train/                 🏋️ worker, run queue, Check shapes, sweeps
+│   ├── eval/                  📊 reports, gates, golden tests, calibration, comparisons
+│   ├── serve/                 📦 ONNX export, parity checks, package, predictor
+│   └── docs/                  📝 model and dataset cards, the agent guide
 ├── web/src/                   🖥️ front end (React, React Flow, zustand)
 │   ├── canvas/                🏭 the factory floor: blocks and wires
 │   ├── inspector/             ⚙️ settings for the selected block
-│   ├── drawer/                📈 live training, report, runs
-│   └── ui/                    🎨 layer stack, charts, controls
+│   ├── drawer/                📈 training, report, runs, model card, jobs
+│   └── ui/                    🎨 layer stack, charts, Markdown, controls
 ├── tests/                     🧪 pytest suite
 ├── data/                      📁 default data mount (ignored by git)
 └── mockups/                   🎨 the six original designs
@@ -356,6 +491,6 @@ Mad-Scientists-Model-Factory/
 
 <div align="center">
 
-Made for fast, honest model experiments. 🧪⚡🧠
+Made for fast, honest model experiments, by people and agents alike. 🧪⚡🧠🤖
 
 </div>

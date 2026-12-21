@@ -3,10 +3,19 @@
 from __future__ import annotations
 
 import warnings
+from itertools import pairwise
 
 import numpy as np
-from sklearn.metrics import (accuracy_score, balanced_accuracy_score, confusion_matrix, f1_score, log_loss,
-                             mean_absolute_error, mean_squared_error, precision_recall_fscore_support, r2_score)
+from sklearn.metrics import (
+    balanced_accuracy_score,
+    confusion_matrix,
+    f1_score,
+    log_loss,
+    mean_absolute_error,
+    mean_squared_error,
+    precision_recall_fscore_support,
+    r2_score,
+)
 
 BOOTSTRAP = 200
 warnings.filterwarnings("ignore", message="y_pred contains classes not in y_true")
@@ -59,7 +68,7 @@ def classification_report(y: np.ndarray, probs: np.ndarray, labels: list[str], s
     # Calibration.
     bins = np.linspace(0, 1, 11)
     rel, ece = [], 0.0
-    for lo, hi in zip(bins[:-1], bins[1:]):
+    for lo, hi in pairwise(bins):
         m = (conf > lo) & (conf <= hi)
         if m.any():
             acc_b, conf_b = float(correct[m].mean()), float(conf[m].mean())
@@ -116,4 +125,4 @@ def regression_report(y: np.ndarray, pred: np.ndarray, slices: np.ndarray | None
 
 def latency(samples_ms: list[float]) -> dict:
     a = np.asarray(samples_ms)
-    return {"p50": float(np.percentile(a, 50)), "p95": float(np.percentile(a, 95)), "n": int(len(a))}
+    return {"p50": float(np.percentile(a, 50)), "p95": float(np.percentile(a, 95)), "n": len(a)}

@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { api, duration, fmt, pct, type Check, type Column, type Config, type TargetProfile } from "../api";
-import { useStore } from "../store";
+import { api, duration, fmt, pct, type CardFields, type Check, type Column, type Config, type Gate, type TargetProfile } from "../api";
+import { isDense, useStore } from "../store";
 import { NumberInput, Row, Seg, Switch, Tag } from "../ui/controls";
+import { ENCODERS } from "./LayersInspector";
 
 type Role = "input" | "target" | "slice" | "group" | "ignore";
-const KIND_LABEL: Record<Column["kind"], string> = { text: "Text", numeric: "Number", category: "Category", complex: "List or object", empty: "Empty" };
+const KIND_LABEL: Record<Column["kind"], string> = { text: "Text", numeric: "Number", category: "Category", complex: "List or object", image: "Image path", empty: "Empty" };
 
 function roleOf(f: Config["fields"], col: string): Role {
   if (f.target === col) return "target";
@@ -170,31 +171,83 @@ export function FeaturesInspector() {
   const est = useStore((s) => s.estimate);
   const setConfig = useStore((s) => s.setConfig);
   const kinds = new Map(m?.columns.map((c) => [c.name, c.kind]));
-  const treat = (k?: string) => (k === "text" || k === "complex" ? "TF-IDF words and phrases" : k === "numeric" ? "Scaled number" : k === "category" ? "One-hot category" : "Not used");
+  const f = cfg.features;
+  const t = cfg.model.template;
+  if (!isDense(t)) {
+    return (
+      <>
+        <p className="ins-p">{t === "transformer" ? `Text is split into subword tokens by the tokenizer of ${cfg.model.base_model}. Several text columns are joined with a separator.`
+          : t === "textcnn" ? "Text is lower-cased and split into words. The most frequent words get an id; the rest share one unknown id."
+          : "Images are resized and centre-cropped. During training they are also flipped and cropped at random, so the model sees more variety."}</p>
+        <table className="mini">
+          <thead><tr><th>Column</th><th>Kind</th></tr></thead>
+          <tbody>{cfg.fields.inputs.map((c) => <tr key={c}><td>{c}</td><td>{KIND_LABEL[kinds.get(c) ?? "empty"]}</td></tr>)}</tbody>
+        </table>
+        <p className="field-hint">Change these settings on the {t === "image" ? "Image CNN" : t === "textcnn" ? "Text CNN" : "Transformer"} block.</p>
+      </>
+    );
+  }
+  const emb = f.kind === "embeddings";
+  const treat = (k?: string) => (k === "text" || k === "complex" ? (emb ? "Sentence embedding" : "TF-IDF words and phrases") : k === "numeric" ? "Scaled number" : k === "category" ? "One-hot category" : "Not used");
   return (
     <>
       <p className="ins-p">Turns each input column into numbers the network can read.</p>
+      <div className="field">
+        <div className="field-label">Text becomes</div>
+        <Seg label="Text features" value={f.kind} onChange={(v) => setConfig((c) => { c.features.kind = v; })}
+          options={[{ value: "tfidf", label: "TF-IDF" }, { value: "embeddings", label: "Sentence embeddings" }]} />
+        <div className="field-hint">{emb ? "A frozen pretrained encoder turns each text into one vector. Handles paraphrases and unseen words far better; the first run downloads the encoder."
+          : "Counts words and phrases, weighted by rarity. Fast and strong when the same words keep coming back."}</div>
+      </div>
       <table className="mini">
         <thead><tr><th>Column</th><th>Becomes</th></tr></thead>
         <tbody>{cfg.fields.inputs.map((c) => <tr key={c}><td>{c}</td><td>{treat(kinds.get(c))}</td></tr>)}</tbody>
       </table>
-      <Row label="Vocabulary size" hint="Most frequent words and phrases kept">
-        <NumberInput ariaLabel="Vocabulary size" value={cfg.features.max_features} min={100} max={200000} integer onChange={(v) => setConfig((c) => { c.features.max_features = v; })} width={100} />
-      </Row>
-      <div className="field">
-        <div className="field-label">Phrases up to</div>
-        <Seg label="Phrase length" value={String(cfg.features.ngram_max)} onChange={(v) => setConfig((c) => { c.features.ngram_max = Number(v); })}
-          options={[{ value: "1", label: "1 word" }, { value: "2", label: "2 words" }, { value: "3", label: "3 words" }]} />
-      </div>
-      <Row label="Minimum rows per word" hint="Rarer words are dropped">
-        <NumberInput ariaLabel="Minimum rows per word" value={cfg.features.min_df} min={1} max={50} integer onChange={(v) => setConfig((c) => { c.features.min_df = v; })} width={80} />
-      </Row>
+      {emb ? (
+        <>
+          <div className="field">
+            <div className="field-label">Encoder</div>
+            <input className="text" list="msmf-encoders-f" value={f.encoder} aria-label="Sentence encoder" onChange={(e) => setConfig((c) => { c.features.encoder = e.target.value.trim(); })} />
+            <datalist id="msmf-encoders-f">{ENCODERS.map(([id, note]) => <option key={id} value={id}>{note}</option>)}</datalist>
+          </div>
+          <Row label="Longest input" hint="Tokens; longer text is cut">
+            <NumberInput ariaLabel="Longest input in tokens" value={f.encoder_max_length} min={8} max={1024} integer onChange={(v) => setConfig((c) => { c.features.encoder_max_length = v; })} width={90} />
+          </Row>
+        </>
+      ) : (
+        <>
+          <div className="field">
+            <div className="field-label">Look at</div>
+            <Seg label="Look at" value={f.analyzer} onChange={(v) => setConfig((c) => { c.features.analyzer = v; })}
+              options={[{ value: "word", label: "Words" }, { value: "char_wb", label: "Characters" }, { value: "both", label: "Both" }]} />
+            <div className="field-hint">Character pieces survive typos, slang and made-up names, which helps with chat and game text.</div>
+          </div>
+          <Row label="Vocabulary size" hint="Most frequent pieces kept">
+            <NumberInput ariaLabel="Vocabulary size" value={f.max_features} min={100} max={200000} integer onChange={(v) => setConfig((c) => { c.features.max_features = v; })} width={100} />
+          </Row>
+          {f.analyzer !== "char_wb" && (
+            <div className="field">
+              <div className="field-label">Phrases up to</div>
+              <Seg label="Phrase length" value={String(f.ngram_max)} onChange={(v) => setConfig((c) => { c.features.ngram_max = Number(v); })}
+                options={[{ value: "1", label: "1 word" }, { value: "2", label: "2 words" }, { value: "3", label: "3 words" }]} />
+            </div>
+          )}
+          {f.analyzer !== "word" && (
+            <Row label="Character pieces up to" hint="Letters per piece, from 2">
+              <NumberInput ariaLabel="Character pieces up to" value={f.char_ngram_max} min={2} max={6} integer onChange={(v) => setConfig((c) => { c.features.char_ngram_max = v; })} width={80} />
+            </Row>
+          )}
+          <Row label="Minimum rows per piece" hint="Rarer pieces are dropped">
+            <NumberInput ariaLabel="Minimum rows per piece" value={f.min_df} min={1} max={50} integer onChange={(v) => setConfig((c) => { c.features.min_df = v; })} width={80} />
+          </Row>
+        </>
+      )}
       <Row label="Categories per column" hint="Others share one slot">
-        <NumberInput ariaLabel="Categories per column" value={cfg.features.max_categories} min={2} max={1000} integer onChange={(v) => setConfig((c) => { c.features.max_categories = v; })} width={80} />
+        <NumberInput ariaLabel="Categories per column" value={f.max_categories} min={2} max={1000} integer onChange={(v) => setConfig((c) => { c.features.max_categories = v; })} width={80} />
       </Row>
       <div className="sum">
         <div className="kv"><span>Feature width</span><b>{est?.ready ? (est.in_exact ? fmt(est.in_dim) : `up to ${fmt(est.in_dim)}`) : "–"}</b></div>
-        <p className="field-hint">The exact width is known after the first run. Sentence embeddings arrive in milestone M5.</p>
+        {!emb && <p className="field-hint">The exact width is known after the first run.</p>}
       </div>
     </>
   );
@@ -255,10 +308,52 @@ export function TrainerInspector() {
         <Seg label="Precision" value={t.precision} onChange={set("precision")}
           options={[{ value: "auto", label: "Mixed bf16 on GPU" }, { value: "fp32", label: "Full fp32" }]} />
       </div>
+      <Row label="Time limit" hint="Minutes; 0 means none. The best epoch so far is kept.">
+        <NumberInput ariaLabel="Time limit in minutes" value={t.max_minutes} min={0} max={10080} onChange={set("max_minutes")} width={100} />
+      </Row>
       {dry?.ok && dry.epoch_seconds != null && (
         <div className="sum"><div className="kv"><span>Longest possible run</span><b>about {duration(dry.epoch_seconds * t.epochs)}</b></div></div>
       )}
+      <Sweep />
     </>
+  );
+}
+
+function Sweep() {
+  const pipeline = useStore((s) => s.pipeline);
+  const track = useStore((s) => s.track);
+  const notify = useStore((s) => s.notify);
+  const openRun = useStore((s) => s.openRun);
+  const ready = useStore((s) => !!s.config?.dataset_id && !!s.config.fields.target);
+  const saved = useStore((s) => s.saveState === "saved");
+  const [trials, setTrials] = useState(8);
+  const [busy, setBusy] = useState<string | null>(null);
+  const go = async () => {
+    if (!pipeline) return;
+    setBusy("Starting…");
+    try {
+      const ref = await api.sweep(pipeline.id, trials);
+      const job = await track(ref);
+      if (job.status === "done") {
+        const best = job.result?.best;
+        notify(best ? `Tuning finished. Best: run ${best.run_id}, dev score ${fmt(best.dev_score, 3)}.` : "Tuning finished.");
+        if (best?.run_id) void openRun(best.run_id, "evaluation");
+      } else notify(job.error ?? `Tuning ${job.status}.`, "error");
+    } catch (e) {
+      notify((e as Error).message, "error");
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <div className="field">
+      <div className="field-label">Tune hyperparameters</div>
+      <p className="field-hint">Trains several short runs with different learning rates, sizes and dropout, guided by Optuna, and stops weak ones early. Each trial is a normal run you can open.</p>
+      <div className="inline">
+        <NumberInput ariaLabel="Trials" value={trials} min={2} max={100} integer onChange={setTrials} width={70} />
+        <button className="btn" disabled={!ready || !saved || !!busy} onClick={() => void go()}>{busy ? "Tuning…" : `Run ${trials} trials`}</button>
+      </div>
+    </div>
   );
 }
 
@@ -278,6 +373,12 @@ export function EvaluatorInspector() {
           <NumberInput ariaLabel="Confidence to answer" value={cfg.evaluate.threshold} min={0} max={1} onChange={(v) => setConfig((c) => { c.evaluate.threshold = v; })} width={80} />
         </Row>
       )}
+      {cls && (
+        <Switch label="Calibrate confidence" hint="Fits a temperature on dev so 80% confidence means right about 80% of the time"
+          checked={cfg.evaluate.calibrate} onChange={(v) => setConfig((c) => { c.evaluate.calibrate = v; })} />
+      )}
+      <Gates cls={cls} />
+      <Golden cls={cls} />
       <div className="field">
         <div className="field-label">Reports</div>
         <p className="field-hint">{cls
@@ -297,35 +398,250 @@ export function EvaluatorInspector() {
             </tbody>
           </table>
           <button className="btn" onClick={() => setDrawer(true, "evaluation")}>Open report</button>
+          <EvaluateOther />
         </>
       )}
     </>
   );
 }
 
+const METRICS = ["macro_f1", "accuracy", "balanced_accuracy", "weighted_f1", "ece", "golden_pass_rate", "latency_cpu_p95", "mae", "rmse", "r2"];
+
+function Gates({ cls }: { cls: boolean }) {
+  const gates = useStore((s) => s.config!.evaluate.gates);
+  const setConfig = useStore((s) => s.setConfig);
+  const result = useStore((s) => s.activeRun?.summary?.gates);
+  const extra = useStore((s) => s.manifest?.extra_sets);
+  const sets = ["test", "dev", ...Object.keys(extra ?? {})];
+  const edit = (i: number, patch: Partial<Gate>) => setConfig((c) => { c.evaluate.gates[i] = { ...c.evaluate.gates[i], ...patch }; });
+  return (
+    <div className="field">
+      <div className="field-label">Gates</div>
+      <p className="field-hint">Pass marks a run must meet. Use recall:LABEL or f1:LABEL for one label. Failed gates show on the run and in the model card.</p>
+      <datalist id="msmf-metrics">{METRICS.filter((m) => cls ? !["mae", "rmse", "r2"].includes(m) : ["mae", "rmse", "r2", "latency_cpu_p95"].includes(m)).map((m) => <option key={m} value={m} />)}</datalist>
+      {gates.map((g, i) => {
+        const r = result?.results.find((x) => x.metric === g.metric && x.set === g.set);
+        return (
+          <div key={i} className="gate">
+            <input className="text" list="msmf-metrics" aria-label={`Gate ${i + 1} metric`} value={g.metric} onChange={(e) => edit(i, { metric: e.target.value.trim() })} />
+            <select aria-label={`Gate ${i + 1} comparison`} value={g.op} onChange={(e) => edit(i, { op: e.target.value as Gate["op"] })}><option value=">=">≥</option><option value="<=">≤</option></select>
+            <NumberInput ariaLabel={`Gate ${i + 1} value`} value={g.value} onChange={(v) => edit(i, { value: v })} width={64} />
+            <select aria-label={`Gate ${i + 1} set`} value={g.set} onChange={(e) => edit(i, { set: e.target.value })}>{sets.map((x) => <option key={x} value={x}>{x}</option>)}</select>
+            <button className="btn sm ghost" aria-label={`Remove gate ${i + 1}`} onClick={() => setConfig((c) => { c.evaluate.gates.splice(i, 1); })}>✕</button>
+            {r && <span className={`gate-res ${r.passed ? "ok" : "bad"}`}>{r.passed ? "Passed" : "Failed"}, {r.actual == null ? "no value" : fmt(r.actual, 3)}</span>}
+          </div>
+        );
+      })}
+      <button className="linkbtn" onClick={() => setConfig((c) => { c.evaluate.gates.push({ metric: cls ? "macro_f1" : "mae", op: cls ? ">=" : "<=", value: cls ? 0.8 : 1, set: "test" }); })}>Add a gate</button>
+    </div>
+  );
+}
+
+function Golden({ cls }: { cls: boolean }) {
+  const golden = useStore((s) => s.config!.evaluate.golden);
+  const setConfig = useStore((s) => s.setConfig);
+  const target = useTarget();
+  const res = useStore((s) => s.activeRun?.summary?.golden);
+  const labels = target?.classes?.map((c) => c.label) ?? [];
+  return (
+    <div className="field">
+      <div className="field-label">Golden tests</div>
+      <p className="field-hint">Inputs the model must always get right, checked after every run{res ? `. Last run: ${res.passed} of ${res.n} passed` : ""}.</p>
+      {golden.map((g, i) => (
+        <div key={i} className="golden">
+          <input className="text" aria-label={`Golden ${i + 1} input`} placeholder="Input text" value={typeof g.input === "string" ? g.input : JSON.stringify(g.input)}
+            onChange={(e) => setConfig((c) => { c.evaluate.golden[i].input = e.target.value; })} />
+          {cls && labels.length ? (
+            <select aria-label={`Golden ${i + 1} expected label`} value={String(g.expected)} onChange={(e) => setConfig((c) => { c.evaluate.golden[i].expected = e.target.value; })}>
+              {!labels.includes(String(g.expected)) && <option value={String(g.expected)}>{String(g.expected) || "Choose"}</option>}
+              {labels.map((l) => <option key={l} value={l}>{l}</option>)}
+            </select>
+          ) : (
+            <input className="text" aria-label={`Golden ${i + 1} expected`} placeholder="Expected" value={String(g.expected)}
+              onChange={(e) => setConfig((c) => { c.evaluate.golden[i].expected = cls ? e.target.value : Number(e.target.value); })} />
+          )}
+          <button className="btn sm ghost" aria-label={`Remove golden test ${i + 1}`} onClick={() => setConfig((c) => { c.evaluate.golden.splice(i, 1); })}>✕</button>
+        </div>
+      ))}
+      <button className="linkbtn" onClick={() => setConfig((c) => { c.evaluate.golden.push({ input: "", expected: labels[0] ?? "", note: "" }); })}>Add a golden test</button>
+    </div>
+  );
+}
+
+function EvaluateOther() {
+  const run = useStore((s) => s.activeRun);
+  const datasets = useStore((s) => s.datasets);
+  const track = useStore((s) => s.track);
+  const notify = useStore((s) => s.notify);
+  const openRun = useStore((s) => s.openRun);
+  const [ds, setDs] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!run) return null;
+  const others = datasets.filter((d) => d.id !== run.dataset_id);
+  if (!others.length) return null;
+  const go = async () => {
+    setBusy(true);
+    try {
+      const job = await track(await api.evaluateOn(run.id, ds));
+      if (job.status === "done") { notify(`Scored run ${run.id} on ${ds}.`); void openRun(run.id, "evaluation"); }
+      else notify(job.error ?? `Scoring ${job.status}.`, "error");
+    } catch (e) { notify((e as Error).message, "error"); }
+    setBusy(false);
+  };
+  return (
+    <div className="field">
+      <div className="field-label">Score on another dataset</div>
+      <p className="field-hint">Check a model trained on synthetic data against real data, without retraining.</p>
+      <div className="inline">
+        <select className="text" aria-label="Dataset to score on" value={ds} onChange={(e) => setDs(e.target.value)}>
+          <option value="">Choose a dataset</option>
+          {others.map((d) => <option key={d.id} value={d.id}>{d.name} v{d.version}</option>)}
+        </select>
+        <button className="btn" disabled={!ds || busy} onClick={() => void go()}>{busy ? "Scoring…" : "Score"}</button>
+      </div>
+    </div>
+  );
+}
+
+const FORMATS: { id: string; label: string; hint: string; dense?: boolean }[] = [
+  { id: "onnx", label: "ONNX", hint: "Runs anywhere with ONNX Runtime: C#, C++, Python, the browser" },
+  { id: "onnx-int8", label: "ONNX INT8", hint: "About 4 times smaller and faster on CPU, checked against the full model" },
+  { id: "json", label: "JSON weights", hint: "Plain arrays for game engines that run the maths in their own code", dense: true },
+  { id: "package", label: "Release package", hint: "A zip with the model, preprocessing, predict.py, the model card and checksums" },
+];
+const CARD_FIELDS: { key: keyof CardFields; label: string; rows: number; hint: string }[] = [
+  { key: "summary", label: "Summary", rows: 2, hint: "One or two sentences: what it predicts, from what" },
+  { key: "intended_use", label: "Intended use", rows: 2, hint: "Who uses it, where, for what" },
+  { key: "out_of_scope", label: "Out of scope", rows: 2, hint: "Uses it was not built or tested for" },
+  { key: "limitations", label: "Known limitations", rows: 2, hint: "Weak labels, slices, input styles" },
+  { key: "authors", label: "Authors", rows: 1, hint: "" },
+  { key: "license", label: "Licence", rows: 1, hint: "e.g. MIT, or proprietary" },
+];
+
 export function ExportInspector() {
   const run = useStore((s) => s.activeRun);
-  const sys = useStore((s) => s.system);
+  const cfg = useStore((s) => s.config)!;
+  const ex = useStore((s) => s.exports);
+  const track = useStore((s) => s.track);
+  const notify = useStore((s) => s.notify);
+  const refreshExports = useStore((s) => s.refreshExports);
+  const setDrawer = useStore((s) => s.setDrawer);
+  const [formats, setFormats] = useState<string[]>(["onnx", "onnx-int8", "package"]);
+  const [busy, setBusy] = useState<string | null>(null);
   const done = run && (run.status === "done" || run.status === "stopped");
-  const folder = run && sys ? `${sys.workspace}\\runs\\${String(run.id).padStart(5, "0")}` : null;
+  if (!done) return <p className="ins-p">Train a run first. Every finished run can be exported to ONNX, quantised to INT8 and packed with a model card, and each export is checked against the PyTorch model before you see it.</p>;
+  const dense = isDense(run.config.model.template);
+  const go = async () => {
+    setBusy("Starting…");
+    try {
+      const job = await track(await api.exportRun(run.id, formats));
+      if (job.status === "done") notify(`Exported run ${run.id}.`);
+      else notify(job.error ?? `Export ${job.status}.`, "error");
+      await refreshExports();
+    } catch (e) { notify((e as Error).message, "error"); }
+    setBusy(null);
+  };
   return (
     <>
-      <p className="ins-p">ONNX export, INT8 quantization and a model card arrive in milestone M4. Every finished run already saves everything needed to reload the model.</p>
-      {done && folder && (
+      <p className="ins-p">Exports run {run.id}. Each file is checked against the PyTorch model on test rows, so you see how closely it matches before you ship it.</p>
+      <div className="field">
+        <div className="field-label">Formats</div>
+        {FORMATS.filter((f) => !f.dense || dense).map((f) => (
+          <label key={f.id} className="check">
+            <input type="checkbox" checked={formats.includes(f.id)} onChange={(e) => setFormats(e.target.checked ? [...formats, f.id] : formats.filter((x) => x !== f.id))} />
+            <span><b>{f.label}</b><small>{f.hint}</small></span>
+          </label>
+        ))}
+        <button className="btn primary wide" disabled={!formats.length || !!busy} onClick={() => void go()}>{busy ? "Exporting and checking…" : "Export"}</button>
+      </div>
+      {ex && Object.keys(ex).length > 0 && (
         <div className="card">
-          <div className="card-hd"><b>Run {run.id} files</b></div>
-          <p className="path" title={folder}>{folder}</p>
+          <div className="card-hd"><b>Files</b></div>
           <table className="mini">
+            <thead><tr><th>File</th><th className="r">Size</th><th className="r">Match</th></tr></thead>
             <tbody>
-              <tr><td>checkpoints\best.safetensors</td><td>Weights of the best epoch</td></tr>
-              <tr><td>featurizer.json</td><td>Vocabulary and scaling</td></tr>
-              <tr><td>labels.json</td><td>Label order</td></tr>
-              <tr><td>training.json</td><td>Settings and history</td></tr>
-              <tr><td>eval\</td><td>Reports and predictions</td></tr>
+              {(["onnx", "onnx-int8", "json", "package"] as const).map((k) => {
+                const r = ex[k];
+                if (!r) return null;
+                const agree = r.parity?.label_agreement ?? r.self_test?.label_agreement;
+                return (
+                  <tr key={k}>
+                    <td><a href={api.fileUrl(run.id, r.file)} download>{r.file.replace(/^exports\//, "")}</a></td>
+                    <td className="r">{fmt(r.mb, r.mb < 1 ? 2 : 1)} MB</td>
+                    <td className="r" title={r.parity ? `Largest difference in logits ${r.parity.max_abs_diff.toExponential(1)} over ${r.parity.rows} rows` : r.self_test?.skipped}>
+                      {agree != null ? pct(agree) : r.parity ? r.parity.max_abs_diff.toExponential(1) : r.self_test?.skipped ? "Not checked" : "–"}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
+          {ex.onnx?.parity?.ms_single_p50 != null && <p className="field-hint">One row on CPU with ONNX Runtime: {fmt(ex.onnx.parity.ms_single_p50, 2)} ms.</p>}
         </div>
       )}
+      <TryIt runId={run.id} />
+      <CardEditor runId={run.id} defaults={cfg.card} />
+      <button className="btn wide" onClick={() => setDrawer(true, "card")}>Open the model card</button>
     </>
+  );
+}
+
+function TryIt({ runId }: { runId: number }) {
+  const [text, setText] = useState("");
+  const [out, setOut] = useState<Awaited<ReturnType<typeof api.predict>>["predictions"] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const go = async () => {
+    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 20);
+    if (!lines.length) return;
+    try { setOut((await api.predict(runId, lines)).predictions); setErr(null); } catch (e) { setErr((e as Error).message); }
+  };
+  return (
+    <div className="field">
+      <div className="field-label">Try the model</div>
+      <textarea className="text" rows={3} placeholder="One input per line" value={text} onChange={(e) => setText(e.target.value)} aria-label="Inputs to predict" />
+      <button className="btn sm" disabled={!text.trim()} onClick={() => void go()}>Predict</button>
+      {err && <p className="errline">{err}</p>}
+      {out && (
+        <ul className="preds">
+          {out.map((p, i) => (
+            <li key={i}><span>{text.split("\n").map((l) => l.trim()).filter(Boolean)[i]}</span>
+              <b>{p.label ?? fmt(p.value, 3)}</b>{p.confidence != null && <small>{pct(p.confidence, 0)}</small>}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+function CardEditor({ runId, defaults }: { runId: number; defaults: CardFields }) {
+  const notify = useStore((s) => s.notify);
+  const setConfig = useStore((s) => s.setConfig);
+  const [open, setOpen] = useState(false);
+  const [fields, setFields] = useState<CardFields>(defaults);
+  useEffect(() => setFields(defaults), [runId]); // eslint-disable-line react-hooks/exhaustive-deps
+  const save = async () => {
+    try {
+      await api.saveCard(runId, fields);
+      setConfig((c) => { c.card = { ...fields }; }); // later runs of this pipeline start from the same words
+      notify("Saved the model card.");
+    } catch (e) { notify((e as Error).message, "error"); }
+  };
+  return (
+    <div className="field">
+      <div className="field-label">Model card</div>
+      <p className="field-hint">Metrics, data, gates and exports fill themselves in. Add what only a person knows.</p>
+      {!open ? <button className="linkbtn" onClick={() => setOpen(true)}>Write the model card</button> : (
+        <>
+          {CARD_FIELDS.map((f) => (
+            <label key={f.key} className="cardf">
+              <span>{f.label}{f.hint && <small>{f.hint}</small>}</span>
+              {f.rows > 1 ? <textarea className="text" rows={f.rows} value={fields[f.key]} onChange={(e) => setFields({ ...fields, [f.key]: e.target.value })} />
+                : <input className="text" value={fields[f.key]} onChange={(e) => setFields({ ...fields, [f.key]: e.target.value })} />}
+            </label>
+          ))}
+          <div className="inline"><button className="btn sm primary" onClick={() => void save()}>Save card</button><button className="btn sm ghost" onClick={() => setOpen(false)}>Close</button></div>
+        </>
+      )}
+    </div>
   );
 }

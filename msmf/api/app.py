@@ -1,30 +1,27 @@
-"""HTTP and WebSocket API, plus the built front end."""
+"""HTTP and WebSocket API, the MCP endpoint (/mcp), and the built front end. All logic lives in service.Factory."""
 
 from __future__ import annotations
 
 import asyncio
-import json
+import hmac
 import os
-import subprocess
-import sys
-from functools import lru_cache
+from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
+from starlette.routing import Route
 
-from .. import APP_NAME, APP_SHORT, __version__
+from .. import APP_NAME, __version__
 from ..config import Settings
-from ..data.datasets import DataError, DatasetStore, infer_task, resolve_allowed
+from ..data.datasets import resolve_allowed
 from ..data.io import is_supported
-from ..models.builder import estimate
-from ..models.spec import PipelineConfig
-from ..store import Workspace, now_iso, read_json, slugify, write_json
-from ..system import gpu_info, versions
-from ..train.queue import FINAL, RunManager
+from ..service import Factory
+from ..train.queue import FINAL
 
 WEB_DIST = Path(os.environ.get("MSMF_WEB_DIST", Path(__file__).resolve().parents[2] / "web" / "dist"))
 
@@ -32,6 +29,8 @@ WEB_DIST = Path(os.environ.get("MSMF_WEB_DIST", Path(__file__).resolve().parents
 class LinkBody(BaseModel):
     path: str
     name: str | None = None
+    description: str = ""
+    license: str | None = None
 
 
 class ChecksBody(BaseModel):
@@ -54,28 +53,109 @@ class SettingsBody(BaseModel):
     allowed_roots: list[str]
 
 
-def create_app(settings: Settings) -> FastAPI:
-    ws = Workspace(settings.workspace)
-    datasets = DatasetStore(ws, settings)
-    runs = RunManager(ws)
-    app = FastAPI(title=APP_NAME, version=__version__)
+class GenerateBody(BaseModel):
+    kind: str
+    spec: dict
+    name: str | None = None
+    description: str = ""
+    license: str | None = None
+    dry_run: bool = False
+
+
+class DownloadBody(BaseModel):
+    source: str
+    ref: str
+    name: str | None = None
+    config: str | None = None
+    splits: list[str] | None = None
+    max_rows: int | None = None
+    sha256: str | None = None
+    description: str = ""
+    dry_run: bool = False
+
+
+class PredictBody(BaseModel):
+    inputs: list[Any]
+    top_k: int = 3
+
+
+class ExportBody(BaseModel):
+    formats: list[str] | None = None
+
+
+class CardBody(BaseModel):
+    fields: dict
+
+
+class EvaluateBody(BaseModel):
+    dataset_id: str
+    split: str | None = None
+
+
+class SweepBody(BaseModel):
+    trials: int = 10
+    space: dict | None = None
+    max_minutes_per_trial: float | None = None
+
+
+class BearerGuard:
+    """Optional bearer token for /mcp (MSMF_MCP_TOKEN). The web app itself is bound to 127.0.0.1."""
+
+    def __init__(self, app, token: str | None):
+        self.app, self.token = app, token
+
+    async def __call__(self, scope, receive, send):
+        if self.token and scope["type"] == "http":
+            headers = dict(scope.get("headers") or [])
+            got = headers.get(b"authorization", b"").decode()
+            if not hmac.compare_digest(got, f"Bearer {self.token}"):
+                res = JSONResponse({"error": "MSMF_MCP_TOKEN is set; send Authorization: Bearer <token>."}, status_code=401)
+                await res(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
+    from mcp.server.transport_security import TransportSecuritySettings
+
+    from ..mcp_server import build_mcp, mcp_token
+
+    f = factory or Factory(settings)
+    mcp = build_mcp(f)
+    hosts = [h.strip() for h in os.environ.get("MSMF_MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*,host.docker.internal:*,msmf:*,[::1]:*").split(",")
+             if h.strip()]
+    security = TransportSecuritySettings(enable_dns_rebinding_protection=hosts != ["*"], allowed_hosts=hosts,
+                                         allowed_origins=["http://localhost:*", "http://127.0.0.1:*"])
+    mcp_app = mcp.streamable_http_app(stateless_http=True, transport_security=security, host="0.0.0.0")
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        async with mcp.session_manager.run():
+            yield
+        f.close()
+
+    app = FastAPI(title=APP_NAME, version=__version__, lifespan=lifespan)
+    app.state.factory = f
     app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
                        allow_methods=["*"], allow_headers=["*"])
 
-    @app.exception_handler(DataError)
-    async def data_error(_, exc: DataError):
-        return JSONResponse({"detail": str(exc)}, status_code=400)
+    @app.exception_handler(ValueError)
+    async def value_error(_, exc: ValueError):
+        return JSONResponse({"detail": str(exc).strip("'\"")}, status_code=400)
 
     @app.exception_handler(ValidationError)
     async def validation_error(_, exc: ValidationError):
         return JSONResponse({"detail": "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())}, status_code=422)
 
+    # MCP endpoint (Streamable HTTP), registered before the front end's catch-all route.
+    for r in mcp_app.routes:
+        if isinstance(r, Route):
+            app.router.routes.append(Route(r.path, endpoint=BearerGuard(r.app, mcp_token()), methods=None, name="mcp"))
+
     # ---------- system and settings ----------
     @app.get("/api/system")
     def system():
-        return {"app": APP_NAME, "short": APP_SHORT, "version": __version__, "gpu": gpu_info(), "versions": versions(),
-                "workspace": str(settings.workspace), "workspace_synced": settings.is_synced_folder(), "queue": runs.status(),
-                "allowed_roots": settings.allowed_roots, "in_docker": Path("/.dockerenv").exists()}
+        return f.status()
 
     @app.get("/api/settings")
     def get_settings():
@@ -83,15 +163,11 @@ def create_app(settings: Settings) -> FastAPI:
 
     @app.put("/api/settings")
     def put_settings(body: SettingsBody):
-        roots = []
-        for r in body.allowed_roots:
-            p = Path(r).expanduser()
-            if not p.is_dir():
-                raise HTTPException(400, f"{r} is not a folder.")
-            roots.append(str(p.resolve()))
-        settings.allowed_roots = roots
-        settings.save()
-        return get_settings()
+        return f.set_allowed_roots(body.allowed_roots)
+
+    @app.get("/api/guide", response_class=PlainTextResponse)
+    def guide(topic: str | None = None):
+        return f.guide(topic)
 
     @app.get("/api/fs/browse")
     def browse(path: str | None = None):
@@ -115,201 +191,196 @@ def create_app(settings: Settings) -> FastAPI:
         try:
             resolve_allowed(str(p.parent), settings)
             parent = str(p.parent) if p.parent != p else None
-        except DataError:
+        except ValueError:
             pass
-        return {"path": str(p), "parent": parent, "entries": entries[:500],
-                "data_files": sum(1 for e in entries if e["kind"] == "file")}
+        return {"path": str(p), "parent": parent, "entries": entries[:500], "data_files": sum(1 for e in entries if e["kind"] == "file")}
 
     # ---------- datasets ----------
     @app.get("/api/datasets")
     def list_datasets():
-        return datasets.list()
+        return f.list_datasets()
 
     @app.post("/api/datasets/link")
     def link_dataset(body: LinkBody):
-        return datasets.link(body.path, body.name)
+        return f.datasets.link(body.path, body.name, body.description, body.license)
 
     @app.post("/api/datasets/upload")
     def upload_dataset(files: list[UploadFile] = File(...), name: str | None = Form(None)):
-        return datasets.upload(((f.filename or "upload.csv", f.file) for f in files), name)
+        return f.datasets.upload(((x.filename or "upload.csv", x.file) for x in files), name)
+
+    @app.post("/api/datasets/generate")
+    def generate(body: GenerateBody):
+        return f.generate_dataset(body.kind, body.spec, body.name, body.description, body.license, body.dry_run)
+
+    @app.get("/api/datasets/search")
+    def search(query: str, source: str = "huggingface", limit: int = 10, task: str | None = None):
+        return f.search_datasets(query, source, limit, task)
+
+    @app.post("/api/datasets/download")
+    def download(body: DownloadBody):
+        return f.download_dataset(body.source, body.ref, body.name, body.config, body.splits, body.max_rows, body.sha256,
+                                  body.description, body.dry_run)
 
     @app.get("/api/datasets/{dataset_id}")
     def get_dataset(dataset_id: str):
-        return datasets.get(dataset_id)
+        return f.datasets.get(dataset_id)
+
+    @app.delete("/api/datasets/{dataset_id}")
+    def delete_dataset(dataset_id: str):
+        return f.delete_dataset(dataset_id)
 
     @app.get("/api/datasets/{dataset_id}/preview")
     def preview(dataset_id: str, split: str | None = None):
-        return datasets.preview(dataset_id, split)
+        return f.datasets.preview(dataset_id, split)
 
-    @lru_cache(maxsize=64)
-    def target_profile(dataset_id: str, column: str) -> str:
-        return json.dumps(datasets.target_profile(dataset_id, column))
+    @app.get("/api/datasets/{dataset_id}/card", response_class=PlainTextResponse)
+    def ds_card(dataset_id: str, target: str | None = None):
+        return f.dataset_card(dataset_id, target)
 
     @app.get("/api/datasets/{dataset_id}/target")
     def target(dataset_id: str, column: str):
-        return json.loads(target_profile(dataset_id, column))
+        return f.target_profile(dataset_id, column)
 
     @app.post("/api/datasets/{dataset_id}/checks")
     def checks(dataset_id: str, body: ChecksBody):
-        return datasets.checks(dataset_id, body.fields, body.split)
+        return f.datasets.checks(dataset_id, body.fields, body.split)
 
     # ---------- pipelines ----------
-    def pipeline_path(pid: str) -> Path:
-        return ws.pipelines / f"{slugify(pid)}.json"
-
     @app.get("/api/pipelines")
     def list_pipelines():
-        out = [read_json(p) for p in sorted(ws.pipelines.glob("*.json"))]
-        out = [p for p in out if p]
+        out = f.list_pipelines()
         if not out:
-            out = [new_pipeline(PipelineBody(name="First pipeline"))]
-        return sorted(out, key=lambda p: p.get("updated", ""), reverse=True)
+            out = [f.save_pipeline_doc("First pipeline", {"name": "First pipeline"})]
+        return out
 
     @app.post("/api/pipelines")
     def new_pipeline(body: PipelineBody):
         name = body.name or "Untitled pipeline"
-        pid, n = slugify(name, "pipeline"), 2
-        while pipeline_path(pid).exists():
-            pid, n = f"{slugify(name, 'pipeline')}-{n}", n + 1
-        cfg = PipelineConfig(**(body.config or {"name": name})).model_dump()
-        doc = {"id": pid, "name": name, "config": cfg, "layout": body.layout or {}, "updated": now_iso()}
-        write_json(pipeline_path(pid), doc)
-        return doc
+        return f.save_pipeline_doc(name, body.config or {"name": name}, body.layout)
 
     @app.get("/api/pipelines/{pid}")
     def get_pipeline(pid: str):
-        doc = read_json(pipeline_path(pid))
-        if not doc:
-            raise HTTPException(404, "No such pipeline.")
-        return doc
+        try:
+            return f.get_pipeline(pid)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
 
     @app.put("/api/pipelines/{pid}")
     def save_pipeline(pid: str, body: PipelineBody):
-        doc = get_pipeline(pid)
-        if body.config is not None:
-            doc["config"] = PipelineConfig(**body.config).model_dump()
-            doc["name"] = doc["config"]["name"]
-        if body.layout is not None:
-            doc["layout"] = body.layout
-        doc["updated"] = now_iso()
-        write_json(pipeline_path(pid), doc)
-        return doc
+        return f.update_pipeline(pid, config=body.config if body.config is not None else f.get_pipeline(pid)["config"],
+                                 layout=body.layout)
 
-    # ---------- model estimates ----------
-    def dims(cfg: PipelineConfig) -> dict:
-        if not cfg.dataset_id or not cfg.fields.target or not cfg.fields.inputs:
-            return {"ready": False, "in_dim": cfg.features.max_features, "in_exact": False, "out_dim": 2, "task": "classification",
-                    "train_rows": None, "split": None}
-        m = datasets.get(cfg.dataset_id)
-        kinds = {c["name"]: c for c in m["columns"]}
-        tp = json.loads(target_profile(cfg.dataset_id, cfg.fields.target))
-        task = cfg.fields.task if cfg.fields.task != "auto" else tp["task"]
-        out_dim = len(tp["classes"]) if task == "classification" and "classes" in tp else 1
-        in_dim, exact = 0, True
-        for c in cfg.fields.inputs:
-            k = kinds.get(c, {}).get("kind")
-            if k in ("text", "complex"):
-                exact = False
-            elif k == "numeric":
-                in_dim += 1
-            elif k == "category":
-                in_dim += min(kinds[c]["unique"], cfg.features.max_categories) + 1
-        if not exact:
-            in_dim += cfg.features.max_features
-            # A finished run with the same data and features knows the exact width.
-            for r in runs.list():
-                full = runs.get(r["id"]) or {}
-                rc = full.get("config", {})
-                if (r.get("status") in ("done", "stopped") and full.get("summary") and rc.get("dataset_id") == cfg.dataset_id
-                        and rc.get("fields", {}).get("inputs") == cfg.fields.inputs and rc.get("features") == cfg.features.model_dump()):
-                    in_dim, exact = full["summary"]["in_dim"], True
-                    break
-        counts = datasets.split_counts(cfg.dataset_id, cfg.split.model_dump())
-        return {"ready": True, "in_dim": in_dim, "in_exact": exact, "out_dim": out_dim, "task": task, "train_rows": counts["train"], "split": counts}
+    @app.delete("/api/pipelines/{pid}")
+    def delete_pipeline(pid: str):
+        return f.delete_pipeline(pid)
+
+    @app.get("/api/model-types")
+    def model_types():
+        return f.model_types()
 
     @app.post("/api/estimate")
     def post_estimate(body: dict):
-        cfg = PipelineConfig(**body)
-        d = dims(cfg)
-        est = estimate(cfg.model, d["in_dim"], d["out_dim"], cfg.train.batch_size, d["train_rows"])
-        return d | est
+        return f.estimate(body)
 
     @app.post("/api/dryrun")
     def dryrun(body: dict):
-        cfg = PipelineConfig(**body)
-        d = dims(cfg)
-        req = {"model": cfg.model.model_dump(), "in_dim": d["in_dim"], "out_dim": d["out_dim"], "batch": cfg.train.batch_size, "device": cfg.train.device}
-        flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
-        try:
-            proc = subprocess.run([sys.executable, "-m", "msmf.train.dryrun"], input=json.dumps(req), capture_output=True, text=True,
-                                  timeout=120, creationflags=flags)
-        except subprocess.TimeoutExpired:
-            raise HTTPException(504, "The dry run took longer than 2 minutes.")
-        lines = [l for l in proc.stdout.strip().splitlines() if l.startswith("{")]
-        if not lines:
-            raise HTTPException(500, f"The dry run failed: {proc.stderr[-600:]}")
-        res = json.loads(lines[-1])
-        if res.get("ok") and d.get("train_rows"):
-            steps = -(-d["train_rows"] // cfg.train.batch_size)
-            res["epoch_seconds"] = res["ms_per_batch"] * steps / 1000
-        return res | {"in_dim": d["in_dim"], "in_exact": d["in_exact"]}
+        return f.dryrun(body, timeout=300)
 
     # ---------- runs ----------
     @app.get("/api/runs")
     def list_runs():
-        return runs.list()
+        return f.runs.list()
 
     @app.post("/api/runs")
     def create_run(body: RunBody):
-        cfg = PipelineConfig(**body.config)
-        if not cfg.dataset_id:
+        if not body.config.get("dataset_id"):
             raise HTTPException(400, "Choose a dataset in the Data block first.")
-        if not cfg.fields.target or not cfg.fields.inputs:
+        fields = body.config.get("fields") or {}
+        if not fields.get("target") or not fields.get("inputs"):
             raise HTTPException(400, "Choose the input columns and the column to predict in the Field map block.")
-        return runs.create(cfg.model_dump(), body.pipeline_id)
-
-    def get_run_or_404(run_id: int) -> dict:
-        r = runs.get(run_id)
-        if not r:
-            raise HTTPException(404, f"Run {run_id} does not exist.")
-        return r
+        res = f.train(body.pipeline_id, body.config)
+        return f.get_run_full(res["id"])
 
     @app.get("/api/runs/{run_id}")
     def get_run(run_id: int):
-        r = get_run_or_404(run_id)
-        r["queue_position"] = (list(runs.queue).index(run_id) + 1) if run_id in runs.queue else None
-        return r
+        try:
+            return f.get_run_full(run_id)
+        except ValueError as e:
+            raise HTTPException(404, str(e))
+
+    @app.delete("/api/runs/{run_id}")
+    def delete_run(run_id: int):
+        return f.delete_run(run_id)
 
     @app.post("/api/runs/{run_id}/stop")
     def stop_run(run_id: int):
-        get_run_or_404(run_id)
-        return runs.stop(run_id)
-
-    def read_events(run_id: int, since: int) -> list[dict]:
-        path = ws.run_dir(run_id) / "metrics.jsonl"
-        if not path.exists():
-            return []
-        lines = path.read_text(encoding="utf-8").splitlines()
-        out = []
-        for l in lines[since:]:
-            try:
-                out.append(json.loads(l))
-            except json.JSONDecodeError:
-                break  # half-written last line; read it next time
-        return out
+        f.stop_run(run_id)
+        return f.get_run_full(run_id)
 
     @app.get("/api/runs/{run_id}/events")
     def events(run_id: int, since: int = 0):
-        r = get_run_or_404(run_id)
-        ev = read_events(run_id, since)
+        r = f.get_run_full(run_id)
+        ev = f.read_events(run_id, since)
         return {"events": ev, "next": since + len(ev), "status": r["status"]}
 
     @app.get("/api/runs/{run_id}/eval")
     def run_eval(run_id: int):
-        get_run_or_404(run_id)
-        d = ws.run_dir(run_id) / "eval"
-        sets = {p.stem: read_json(p) for p in sorted(d.glob("*.json")) if p.stem != "latency"} if d.exists() else {}
-        return {"sets": sets, "latency": read_json(d / "latency.json", {}), "training": read_json(ws.run_dir(run_id) / "training.json")}
+        return f.evaluation_raw(run_id)
+
+    @app.get("/api/runs/{run_id}/errors")
+    def run_errors(run_id: int, set: str = "test", true_label: str | None = None, pred_label: str | None = None, only_wrong: bool = True,
+                   contains: str | None = None, offset: int = 0, limit: int = 50):
+        return f.get_errors(run_id, set, true_label, pred_label, only_wrong, None, None, contains, None, "confidence", offset, limit)
+
+    @app.get("/api/compare")
+    def compare(a: int, b: int, set: str = "test"):
+        return f.compare_runs(a, b, set)
+
+    @app.post("/api/runs/{run_id}/predict")
+    def predict(run_id: int, body: PredictBody):
+        return f.predict(run_id, body.inputs, body.top_k)
+
+    @app.post("/api/runs/{run_id}/export")
+    def export(run_id: int, body: ExportBody):
+        return f.export(run_id, body.formats)
+
+    @app.get("/api/runs/{run_id}/exports")
+    def exports(run_id: int):
+        return f.exports(run_id)
+
+    @app.get("/api/runs/{run_id}/files/{name:path}")
+    def export_file(run_id: int, name: str):
+        p = f.export_file(run_id, name)
+        return FileResponse(p, filename=p.name)
+
+    @app.post("/api/runs/{run_id}/evaluate")
+    def evaluate_other(run_id: int, body: EvaluateBody):
+        return f.evaluate_run(run_id, body.dataset_id, body.split)
+
+    @app.get("/api/runs/{run_id}/card", response_class=PlainTextResponse)
+    def card(run_id: int):
+        return f.model_card(run_id)
+
+    @app.put("/api/runs/{run_id}/card")
+    def put_card(run_id: int, body: CardBody):
+        return f.update_model_card(run_id, body.fields)
+
+    @app.post("/api/pipelines/{pid}/sweep")
+    def sweep(pid: str, body: SweepBody):
+        return f.start_sweep(pid, body.trials, body.space, body.max_minutes_per_trial)
+
+    # ---------- jobs ----------
+    @app.get("/api/jobs")
+    def jobs(limit: int = 30, kind: str | None = None):
+        return f.list_jobs(limit, kind)
+
+    @app.get("/api/jobs/{job_id}")
+    def job(job_id: str, wait: float = 0):
+        return f.get_job(job_id, wait)
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel(job_id: str):
+        return f.cancel_job(job_id)
 
     @app.websocket("/ws/runs/{run_id}")
     async def run_socket(sock: WebSocket, run_id: int, since: int = 0):
@@ -317,11 +388,11 @@ def create_app(settings: Settings) -> FastAPI:
         pos = since
         try:
             while True:
-                ev = read_events(run_id, pos)
+                ev = f.read_events(run_id, pos)
                 if ev:
                     pos += len(ev)
                     await sock.send_json({"events": ev, "next": pos})
-                r = runs.get(run_id) or {}
+                r = f.runs.get(run_id) or {}
                 if r.get("status") in FINAL and not ev:
                     await sock.send_json({"events": [], "next": pos, "final": r.get("status")})
                     break
@@ -336,11 +407,11 @@ def create_app(settings: Settings) -> FastAPI:
 
         @app.get("/{path:path}")
         def spa(path: str):
-            if path.startswith(("api/", "ws/")):
+            if path.startswith(("api/", "ws/", "mcp")):
                 raise HTTPException(404)
-            f = WEB_DIST / path
-            if path and f.is_file():
-                return FileResponse(f)
+            file = WEB_DIST / path
+            if path and file.is_file():
+                return FileResponse(file)
             return FileResponse(WEB_DIST / "index.html")
 
     return app

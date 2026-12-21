@@ -25,13 +25,13 @@ class RunManager:
         threading.Thread(target=self._loop, daemon=True, name="run-queue").start()
 
     # ---------- public ----------
-    def create(self, config: dict, pipeline_id: str | None) -> dict:
+    def create(self, config: dict, pipeline_id: str | None, tags: dict | None = None) -> dict:
         run_id = next_number(self.ws.root / "run_counter.json")
         rdir = self.ws.run_dir(run_id)
         (rdir / "logs").mkdir(parents=True)
-        run = {"id": run_id, "name": config.get("name", f"Run {run_id}"), "status": "queued", "created": now_iso(),
+        run = {"id": run_id, "number": run_id, "name": config.get("name", f"Run {run_id}"), "status": "queued", "created": now_iso(),
                "pipeline_id": pipeline_id, "dataset_id": config.get("dataset_id"), "config": config,
-               "workspace": str(self.ws.root)}
+               "workspace": str(self.ws.root), "tags": tags or {}}
         write_json(rdir / "run.json", run)
         (rdir / "metrics.jsonl").touch()
         with self.cv:
@@ -41,14 +41,33 @@ class RunManager:
 
     def list(self) -> list[dict]:
         out = []
-        for d in sorted(self.ws.runs.iterdir(), reverse=True):
+        for d in sorted(self.ws.runs.iterdir(), key=lambda d: d.name, reverse=True):
             r = read_json(d / "run.json")
             if r:
-                out.append({k: r.get(k) for k in ("id", "name", "status", "created", "finished", "seconds", "dataset_id", "summary", "progress", "error")}
-                           | {"hidden": [h["units"] for h in r["config"]["model"]["hidden"]] if r["config"]["model"]["template"] == "mlp" else [],
-                              "template": r["config"]["model"]["template"],
+                model = r["config"]["model"]
+                out.append({k: r.get(k) for k in ("id", "name", "status", "created", "finished", "seconds", "dataset_id", "summary",
+                                                    "progress", "error", "pipeline_id", "tags")}
+                           | {"hidden": [h["units"] for h in model.get("hidden", [])] if model["template"] == "mlp" else [],
+                              "template": model["template"],
                               "queue_position": (list(self.queue).index(r["id"]) + 1) if r["id"] in self.queue else None})
         return out
+
+    def wait(self, run_id: int, seconds: float) -> dict | None:
+        """Return the run, waiting up to `seconds` for it to reach a final state."""
+        deadline = time.time() + max(0.0, seconds)
+        while True:
+            r = self.get(run_id)
+            if not r or r.get("status") in FINAL or time.time() >= deadline:
+                return r
+            time.sleep(0.5)
+
+    def delete(self, run_id: int) -> None:
+        import shutil
+
+        r = self.get(run_id)
+        if r and r.get("status") in ("queued", "running"):
+            raise ValueError(f"Run {run_id} is {r['status']}. Stop it before deleting it.")
+        shutil.rmtree(self.ws.run_dir(run_id), ignore_errors=True)
 
     def get(self, run_id: int) -> dict | None:
         return read_json(self.ws.run_dir(run_id) / "run.json")
@@ -105,7 +124,7 @@ class RunManager:
                     self.cv.wait()
                 run_id = self.queue.popleft()
             rdir = self.ws.run_dir(run_id)
-            log = open(rdir / "logs" / "train.log", "a", encoding="utf-8")
+            log = open(rdir / "logs" / "train.log", "a", encoding="utf-8")  # noqa: SIM115 - the worker writes to it; closed after wait()
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
             proc = subprocess.Popen([self.python, "-u", "-m", "msmf.train.worker", "--run", str(rdir)],
                                     stdout=log, stderr=subprocess.STDOUT, creationflags=flags)

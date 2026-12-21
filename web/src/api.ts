@@ -1,35 +1,52 @@
 // Types mirror msmf/models/spec.py and the API responses.
 
 export type Activation = "relu" | "gelu" | "silu" | "tanh";
+export type Template = "linear" | "mlp" | "textcnn" | "transformer" | "image";
+export type Backbone = "resnet18" | "resnet50" | "efficientnet_b0" | "convnext_tiny" | "mobilenet_v3_small";
 export interface Layer { units: number; activation: Activation; dropout: number }
+export interface Gate { metric: string; op: ">=" | "<="; value: number; set: string }
+export interface GoldenCase { input: string | Record<string, unknown>; expected: string | number; note: string }
+export interface CardFields { summary: string; intended_use: string; out_of_scope: string; limitations: string; ethics: string; authors: string; license: string }
 export interface Config {
   name: string;
+  description: string;
   dataset_id: string | null;
   fields: { inputs: string[]; target: string | null; slice: string | null; group: string | null; task: "auto" | "classification" | "regression" };
   split: { mode: "files" | "random"; dev: number; test: number; seed: number };
-  features: { max_features: number; ngram_max: number; min_df: number; max_categories: number };
-  model: { template: "linear" | "mlp"; hidden: Layer[]; norm: "none" | "layer" | "batch"; residual: boolean };
+  features: {
+    kind: "tfidf" | "embeddings"; analyzer: "word" | "char_wb" | "both"; max_features: number; ngram_max: number; char_ngram_max: number;
+    min_df: number; max_categories: number; encoder: string; encoder_max_length: number;
+  };
+  model: {
+    template: Template; hidden: Layer[]; norm: "none" | "layer" | "batch"; residual: boolean;
+    base_model: string; max_length: number; freeze_layers: number;
+    embed_dim: number; filters: number; kernel_sizes: number[]; vocab_size: number;
+    backbone: Backbone; image_size: number; pretrained: boolean; freeze_backbone: boolean; head_dropout: number;
+  };
   train: {
     lr: number; batch_size: number; epochs: number; patience: number; weight_decay: number; warmup: number;
     label_smoothing: number; class_weights: "balanced" | "none"; device: "auto" | "cuda" | "cpu"; precision: "auto" | "fp32"; seed: number;
+    max_minutes: number;
   };
-  evaluate: { threshold: number };
+  evaluate: { threshold: number; calibrate: boolean; gates: Gate[]; golden: GoldenCase[] };
+  card: CardFields;
 }
 export interface Pipeline { id: string; name: string; config: Config; layout: Record<string, { x: number; y: number }>; updated: string }
 
 export interface Column {
-  name: string; kind: "text" | "numeric" | "category" | "complex" | "empty"; missing: number; unique: number; examples: string[];
+  name: string; kind: "text" | "numeric" | "category" | "complex" | "image" | "empty"; missing: number; unique: number; examples: string[];
   stats?: { min: number; max: number; mean: number }; top?: { value: string; count: number }[]; words?: { median: number; max: number };
 }
 export interface Manifest {
-  id: string; name: string; version: number; created: string; source: { kind: "link" | "upload"; path: string | null };
+  id: string; name: string; version: number; created: string; source: { kind: string; path: string | null; ref?: string; generator?: string };
   files: { name: string; split: string; rows: number; bytes: number }[]; skipped?: { name: string; reason: string }[];
   splits: Record<string, number>; extra_sets: Record<string, number>; rows: number; profile_split: string;
   columns: Column[]; suggest: { inputs: string[]; target: string | null; slice: string | null; group: string | null };
+  description?: string; license?: string | null; synthetic?: boolean;
 }
 export type DatasetSummary = Pick<Manifest, "id" | "name" | "version" | "created" | "source" | "splits" | "extra_sets" | "rows" | "skipped">;
 
-export interface LayerRow { name: string; kind: "input" | "hidden" | "output"; units: number; activation?: Activation; dropout?: number; params: number; shape: (number | null)[] }
+export interface LayerRow { name: string; kind: "input" | "hidden" | "output"; units: number; activation?: Activation; dropout?: number; params: number; shape?: (number | null)[]; short?: string; label?: string; frozen?: boolean }
 export interface Estimate {
   ready: boolean; in_dim: number; in_exact: boolean; out_dim: number; task: "classification" | "regression"; train_rows: number | null;
   split: { mode: string; train: number; dev: number; test: number; extra: Record<string, number> } | null;
@@ -48,10 +65,18 @@ export interface SystemInfo {
 
 export type RunStatus = "queued" | "running" | "done" | "failed" | "stopped" | "cancelled" | "interrupted";
 export interface SetSummary { n: number; accuracy?: number; macro_f1?: number; correct?: number; mae?: number; rmse?: number; r2?: number | null }
+export interface GateResult { metric: string; op: string; value: number; set: string; actual: number | null; passed: boolean; note?: string }
 export interface RunSummary {
   id: number; name: string; status: RunStatus; created: string; finished?: string; seconds?: number; dataset_id: string | null; error?: string | null;
-  summary?: { task: string; best_epoch: number; epochs_run: number; trainable: number; in_dim: number; out_dim: number; device: string; processor: string; stopped: boolean; sets: Record<string, SetSummary>; latency: Record<string, { p50: number; p95: number }> };
+  summary?: {
+    task: string; family?: string; best_epoch: number; epochs_run: number; trainable: number; in_dim: number; out_dim: number; device: string; processor: string;
+    stopped: boolean; sets: Record<string, SetSummary>; latency: Record<string, { p50: number; p95: number }>;
+    calibration?: { temperature: number; dev_ece_before: number; dev_ece_after: number } | null;
+    gates?: { passed: boolean | null; results: GateResult[] } | null;
+    golden?: { n: number; passed: number; pass_rate: number } | null;
+  };
   progress?: { epoch: number; epochs: number; best_epoch: number }; hidden: number[]; template: string; queue_position: number | null;
+  number?: number; tags?: Record<string, unknown> | null; pipeline_id?: string | null;
 }
 export interface Run extends RunSummary { config: Config; pipeline_id: string | null }
 
@@ -86,6 +111,21 @@ export interface RegReport {
 export type Report = ClassReport | RegReport;
 export interface EvalBundle { sets: Record<string, Report>; latency: Record<string, { p50: number; p95: number; n: number }>; training: { history: unknown[] } | null }
 
+export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled" | "interrupted";
+export interface Job {
+  id: string; kind: string; title: string; status: JobStatus; created: string; started?: string; finished?: string; seconds?: number;
+  progress?: { done: number; total: number | null; text?: string } | null; error?: string | null; result?: any; notes?: { t: number; text: string }[];
+}
+export interface JobRef { job_id: string; kind: string; status: JobStatus; title: string; next?: string }
+export interface Parity { rows: number; max_abs_diff: number; label_agreement?: number; macro_f1?: number; ms_per_row_batched: number; ms_single_p50: number | null }
+export interface ExportRecord {
+  file: string; mb: number; sha256: string; method?: string; opset?: number; parity?: Parity; uses_int8?: boolean;
+  self_test?: { rows?: number; label_agreement?: number; max_abs_diff?: number; skipped?: string };
+}
+export type Exports = Partial<Record<"onnx" | "onnx-int8" | "json" | "package", ExportRecord>>;
+export interface SearchHit { source: string; id: string; name?: string; downloads?: number; likes?: number; license?: string | null; description?: string; url: string; rows?: number | string | null; columns?: number | string | null }
+export interface ModelType { template: Template; inputs: string; speed: string; summary: string; when: string }
+
 export class ApiError extends Error {}
 
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -97,6 +137,13 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   }
   const r = await fetch(url, init);
   if (!r.ok) {
+    if (r.status === 422) {
+      try {
+        const j = await r.json();
+        const d = Array.isArray(j.detail) ? j.detail.map((x: { loc?: string[]; msg: string }) => `${(x.loc ?? []).join(".")}: ${x.msg}`).join("; ") : j.detail;
+        throw new ApiError(typeof d === "string" ? d : JSON.stringify(d));
+      } catch (e) { if (e instanceof ApiError) throw e; }
+    }
     let msg = `${r.status} ${r.statusText}`;
     try {
       const j = await r.json();
@@ -104,7 +151,8 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     } catch { /* not JSON */ }
     throw new ApiError(msg);
   }
-  return r.json() as Promise<T>;
+  const type = r.headers.get("content-type") ?? "";
+  return (type.includes("application/json") ? r.json() : r.text()) as Promise<T>;
 }
 
 export const api = {
@@ -136,7 +184,39 @@ export const api = {
   stopRun: (id: number) => req<Run>("POST", `/api/runs/${id}/stop`),
   events: (id: number, since = 0) => req<{ events: RunEvent[]; next: number; status: RunStatus }>("GET", `/api/runs/${id}/events?since=${since}`),
   evaluation: (id: number) => req<EvalBundle>("GET", `/api/runs/${id}/eval`),
+  // 0.2: synthetic data, downloads, jobs, export, model cards, sweeps
+  modelTypes: () => req<ModelType[]>("GET", "/api/model-types"),
+  generate: (kind: string, spec: unknown, name?: string, dry_run = false, license?: string) =>
+    req<JobRef & { dry_run?: boolean; examples?: unknown[]; rows?: Record<string, unknown>[]; templates_per_class?: Record<string, number>; report?: unknown }>(
+      "POST", "/api/datasets/generate", { kind, spec, name, dry_run, license }),
+  search: (query: string, source: string) => req<SearchHit[]>("GET", `/api/datasets/search?query=${encodeURIComponent(query)}&source=${source}&limit=12`),
+  download: (body: { source: string; ref: string; name?: string; config?: string; max_rows?: number; dry_run?: boolean }) =>
+    req<JobRef & { dry_run?: boolean; license?: string | null; gated?: boolean; configs?: Record<string, Record<string, string>>; note?: string }>(
+      "POST", "/api/datasets/download", body),
+  deleteDataset: (id: string) => req<unknown>("DELETE", `/api/datasets/${id}`),
+  datasetCard: (id: string, target?: string | null) => req<string>("GET", `/api/datasets/${id}/card${target ? `?target=${encodeURIComponent(target)}` : ""}`),
+  jobs: () => req<Job[]>("GET", "/api/jobs?limit=30"),
+  job: (id: string, wait = 0) => req<Job>("GET", `/api/jobs/${id}?wait=${wait}`),
+  cancelJob: (id: string) => req<unknown>("POST", `/api/jobs/${id}/cancel`),
+  exportRun: (id: number, formats: string[]) => req<JobRef>("POST", `/api/runs/${id}/export`, { formats }),
+  exports: (id: number) => req<Exports>("GET", `/api/runs/${id}/exports`),
+  fileUrl: (id: number, file: string) => `/api/runs/${id}/files/${file.replace(/^exports\//, "")}`,
+  card: (id: number) => req<string>("GET", `/api/runs/${id}/card`),
+  saveCard: (id: number, fields: Partial<CardFields>) => req<unknown>("PUT", `/api/runs/${id}/card`, { fields }),
+  predict: (id: number, inputs: unknown[]) =>
+    req<{ predictions: { label?: string; value?: number; confidence?: number; top?: { label: string; p: number }[] }[] }>("POST", `/api/runs/${id}/predict`, { inputs, top_k: 3 }),
+  sweep: (pid: string, trials: number) => req<JobRef>("POST", `/api/pipelines/${pid}/sweep`, { trials }),
+  evaluateOn: (id: number, dataset_id: string) => req<JobRef>("POST", `/api/runs/${id}/evaluate`, { dataset_id }),
 };
+
+/** Wait for a job, calling onTick with each update. Resolves with the finished job. */
+export async function followJob(id: string, onTick?: (j: Job) => void): Promise<Job> {
+  for (;;) {
+    const j = await api.job(id, 5);
+    onTick?.(j);
+    if (!["queued", "running"].includes(j.status)) return j;
+  }
+}
 
 export const FINAL: RunStatus[] = ["done", "failed", "stopped", "cancelled", "interrupted"];
 

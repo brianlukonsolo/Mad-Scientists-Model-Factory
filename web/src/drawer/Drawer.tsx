@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { compact, duration, fmt, pct, type ClassReport, type RegReport, type RunStatus } from "../api";
-import { deriveRun, useStore, type DrawerTab } from "../store";
+import { api, compact, duration, fmt, pct, type ClassReport, type JobStatus, type RegReport, type RunStatus } from "../api";
+import { deriveRun, TEMPLATE_NAME, useStore, type DrawerTab } from "../store";
+import { Markdown } from "../ui/Markdown";
 import { Bars, Confusion, Histogram, LineChart, Scatter, SERIES } from "../ui/charts";
 import { Seg, Tag } from "../ui/controls";
 
@@ -233,7 +234,9 @@ function Runs() {
             <tr key={r.id} className={`${r.id === active ? "on" : ""}`} onClick={() => void openRun(r.id, r.status === "done" ? "evaluation" : "training")}>
               <td><b>{r.id}</b> {r.name}</td>
               <td><Tag kind={STATUS[r.status].kind}>{r.queue_position ? `Queued, ${r.queue_position}` : STATUS[r.status].label}</Tag></td>
-              <td>{r.template === "linear" ? "Linear" : r.hidden.join(", ")}</td>
+              <td>{r.template === "mlp" ? r.hidden.join(", ") : TEMPLATE_NAME[r.template as keyof typeof TEMPLATE_NAME] ?? r.template}
+                {r.tags?.sweep ? <span className="muted"> trial</span> : null}
+                {r.summary?.gates?.passed === false && <> <Tag kind="bad">Gate failed</Tag></>}</td>
               <td>{r.dataset_id}</td>
               <td className="r">{t ? pct(t.accuracy) : "–"}</td>
               <td className="r">{t ? <>{pct(t.macro_f1)}{t.macro_f1 === best && runs.length > 1 && <span className="star"> best</span>}</> : "–"}</td>
@@ -248,6 +251,62 @@ function Runs() {
   );
 }
 
+const JOB: Record<JobStatus, { kind: "ok" | "warn" | "bad" | "muted" | "run"; label: string }> = {
+  queued: { kind: "muted", label: "Queued" }, running: { kind: "run", label: "Working" }, done: { kind: "ok", label: "Done" },
+  failed: { kind: "bad", label: "Failed" }, cancelled: { kind: "muted", label: "Cancelled" }, interrupted: { kind: "bad", label: "Interrupted" },
+};
+
+function Jobs() {
+  const jobs = useStore((s) => s.jobs);
+  const refresh = useStore((s) => s.refreshJobs);
+  useEffect(() => { void refresh(); }, [refresh]);
+  if (!jobs.length) return <p className="drawer-empty">Data generation, downloads, exports, sweeps and extra evaluations run as background jobs and show up here, including the ones an agent starts over MCP.</p>;
+  return (
+    <table className="runs">
+      <thead><tr><th>Job</th><th>Status</th><th>Progress</th><th>Started</th><th></th></tr></thead>
+      <tbody>
+        {jobs.map((j) => {
+          const p = j.progress;
+          const live = j.status === "running" || j.status === "queued";
+          return (
+            <tr key={j.id}>
+              <td><b>{j.title}</b> <span className="muted">{j.kind}</span>{j.error && <div className="errline">{j.error}</div>}</td>
+              <td><Tag kind={JOB[j.status]?.kind ?? "muted"}>{JOB[j.status]?.label ?? j.status}</Tag></td>
+              <td>{p ? <>{p.total ? <span className="jobbar"><span style={{ width: `${Math.min(100, (p.done / p.total) * 100)}%` }} /></span> : null}{p.text ?? ""}</> : "–"}</td>
+              <td>{j.created.replace("T", " ").slice(0, 16)}</td>
+              <td className="r">{live && <button className="btn sm ghost" onClick={() => void api.cancelJob(j.id).then(refresh)}>Cancel</button>}</td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+}
+
+function Card() {
+  const run = useStore((s) => s.activeRun);
+  const ex = useStore((s) => s.exports);
+  const [text, setText] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const ok = run && (run.status === "done" || run.status === "stopped");
+  useEffect(() => {
+    setText(null); setErr(null);
+    if (ok) api.card(run.id).then(setText, (e) => setErr((e as Error).message));
+  }, [run?.id, ok, ex]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!ok) return <p className="drawer-empty">Finish a run to get its model card: what it does, the data, every score, gates, golden tests, exports and how to use it.</p>;
+  if (err) return <pre className="errbox">{err}</pre>;
+  if (text == null) return <p className="drawer-empty">Writing the card…</p>;
+  return (
+    <div className="cardview">
+      <div className="cardview-bar">
+        <span className="muted">MODEL_CARD.md for run {run.id}, regenerated after every export and edit</span>
+        <a className="btn sm" href={`data:text/markdown;charset=utf-8,${encodeURIComponent(text)}`} download={`MODEL_CARD-run-${run.id}.md`}>Download</a>
+      </div>
+      <Markdown text={text} />
+    </div>
+  );
+}
+
 export function Drawer() {
   const open = useStore((s) => s.drawerOpen);
   const tab = useStore((s) => s.drawerTab);
@@ -255,7 +314,9 @@ export function Drawer() {
   const run = useStore((s) => s.activeRun);
   const events = useStore((s) => s.events);
   const d = run && (run.status === "running" || run.status === "queued") ? deriveRun(events) : null;
-  const tabs: { id: DrawerTab; label: string }[] = [{ id: "training", label: "Training" }, { id: "evaluation", label: "Evaluation" }, { id: "runs", label: "Runs" }];
+  const busyJobs = useStore((s) => s.jobs.filter((j) => j.status === "running" || j.status === "queued").length);
+  const tabs: { id: DrawerTab; label: string }[] = [{ id: "training", label: "Training" }, { id: "evaluation", label: "Evaluation" }, { id: "runs", label: "Runs" },
+    { id: "card", label: "Model card" }, { id: "jobs", label: busyJobs ? `Jobs (${busyJobs})` : "Jobs" }];
   return (
     <section className={`drawer ${open ? "open" : ""}`} aria-label="Run details">
       <div className="drawer-bar">
@@ -279,6 +340,8 @@ export function Drawer() {
           {tab === "training" && <Training />}
           {tab === "evaluation" && <Evaluation />}
           {tab === "runs" && <Runs />}
+          {tab === "card" && <Card />}
+          {tab === "jobs" && <Jobs />}
         </div>
       )}
     </section>

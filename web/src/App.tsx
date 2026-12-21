@@ -1,22 +1,26 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useEffect, useState } from "react";
-import { pct } from "./api";
+import { pct, type Template } from "./api";
 import { Canvas } from "./canvas/Canvas";
 import { Drawer } from "./drawer/Drawer";
 import { Inspector } from "./inspector/Inspector";
 import { useStore, type NodeId } from "./store";
 
-interface PaletteItem { label: string; node?: NodeId; later?: string; action?: "linear" | "mlp" }
+interface PaletteItem { label: string; node: NodeId; template?: Template; features?: "tfidf" | "embeddings" }
 const PALETTE: { group: string; color: string; items: PaletteItem[] }[] = [
   { group: "Data", color: "var(--src)", items: [{ label: "Data source", node: "data" }, { label: "Field map", node: "fields" }] },
-  { group: "Prepare", color: "var(--prep)", items: [{ label: "Split", node: "split" }, { label: "TF-IDF features", node: "features" }, { label: "Sentence embeddings", later: "M5" }] },
+  { group: "Prepare", color: "var(--prep)", items: [
+    { label: "Split", node: "split" }, { label: "TF-IDF features", node: "features", features: "tfidf" },
+    { label: "Sentence embeddings", node: "features", features: "embeddings" },
+  ] },
   { group: "Model", color: "var(--layer)", items: [
-    { label: "Hidden layers", node: "layers", action: "mlp" }, { label: "Linear", node: "layers", action: "linear" }, { label: "Output", node: "output" },
-    { label: "Text CNN", later: "M5" }, { label: "Transformer fine-tune", later: "M5" }, { label: "Image CNN", later: "M6" },
+    { label: "Hidden layers", node: "layers", template: "mlp" }, { label: "Linear", node: "layers", template: "linear" },
+    { label: "Text CNN", node: "layers", template: "textcnn" }, { label: "Transformer fine-tune", node: "layers", template: "transformer" },
+    { label: "Image CNN", node: "layers", template: "image" }, { label: "Output", node: "output" },
   ] },
   { group: "Train", color: "var(--train)", items: [{ label: "Trainer", node: "trainer" }] },
   { group: "Evaluate", color: "var(--eval)", items: [{ label: "Evaluator", node: "evaluator" }] },
-  { group: "Export", color: "var(--export)", items: [{ label: "ONNX and INT8", node: "export", later: "M4" }] },
+  { group: "Export", color: "var(--export)", items: [{ label: "ONNX, INT8 and package", node: "export" }] },
 ];
 
 function Brand() {
@@ -75,7 +79,9 @@ function Palette() {
   const [q, setQ] = useState("");
   const select = useStore((s) => s.select);
   const setConfig = useStore((s) => s.setConfig);
+  const setTemplate = useStore((s) => s.setTemplate);
   const template = useStore((s) => s.config?.model.template);
+  const fkind = useStore((s) => s.config?.features.kind);
   const sys = useStore((s) => s.system);
   const query = q.trim().toLowerCase();
   return (
@@ -89,21 +95,19 @@ function Palette() {
             <div className="group" key={g.group}>
               <h4>{g.group}</h4>
               {items.map((i) => {
-                const current = i.action ? template === i.action : false;
-                const disabled = !!i.later && !i.node;
+                const dense = template === "linear" || template === "mlp";
+                const current = i.template ? template === i.template : i.features ? dense && fkind === i.features : false;
+                const na = !!i.features && !dense;
                 return (
-                  <button key={i.label} className={`item ${disabled ? "later" : ""} ${current ? "current" : ""}`} disabled={disabled}
-                    title={i.later ? `Arrives in milestone ${i.later}` : undefined}
+                  <button key={i.label} className={`item ${na ? "later" : ""} ${current ? "current" : ""}`}
+                    title={na ? "Feature choices apply to the Linear and Hidden layers models" : undefined}
                     onClick={() => {
-                      if (i.action) setConfig((c) => {
-                        if (i.action === "linear") c.model.template = "linear";
-                        else { c.model.template = "mlp"; if (!c.model.hidden.length) c.model.hidden = [{ units: 256, activation: "gelu", dropout: 0.1 }]; }
-                      });
-                      if (i.node) select(i.node);
+                      if (i.template && i.template !== template) setTemplate(i.template);
+                      if (i.features && !na) setConfig((c) => { c.features.kind = i.features!; });
+                      select(i.node);
                     }}>
                     <i style={{ background: g.color }} />
                     <span>{i.label}</span>
-                    {i.later && <small>{i.later}</small>}
                     {current && <small className="cur">In use</small>}
                   </button>
                 );

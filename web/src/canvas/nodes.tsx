@@ -1,8 +1,8 @@
 import { Handle, Position, type NodeProps, type Node } from "@xyflow/react";
 import { memo, type ReactNode } from "react";
 import { compact, duration, fmt, pct, type ClassReport } from "../api";
-import { deriveRun, layerShape, useStore, type NodeId } from "../store";
-import { LayerStack, localRows } from "../ui/LayerStack";
+import { deriveRun, isDense, layerShape, TEMPLATE_NAME, useStore, type NodeId } from "../store";
+import { familyRows, LayerStack, localRows } from "../ui/LayerStack";
 import { KV, Stepper, Tag } from "../ui/controls";
 import { setHiddenCount } from "../inspector/LayersInspector";
 
@@ -27,7 +27,7 @@ const PORTS: Record<NodeId, { in?: "l" | "t"; out?: "r" | "b" }> = {
   trainer: { in: "t", out: "r" }, evaluator: { in: "l", out: "r" }, export: { in: "l" },
 };
 
-function Shell({ id, side, children, status }: { id: NodeId; side?: ReactNode; children: ReactNode; status?: ReactNode }) {
+function Shell({ id, side, children, status, title }: { id: NodeId; side?: ReactNode; children: ReactNode; status?: ReactNode; title?: string }) {
   const selected = useStore((s) => s.selected === id);
   const c = CATEGORY[id];
   const p = PORTS[id];
@@ -37,7 +37,7 @@ function Shell({ id, side, children, status }: { id: NodeId; side?: ReactNode; c
       {p.out && <Handle type="source" position={p.out === "r" ? Position.Right : Position.Bottom} id={p.out} isConnectable={false} />}
       <div className="block-hd">
         <i />
-        <b>{c.title}</b>
+        <b>{title ?? c.title}</b>
         {side && <span className="block-side">{side}</span>}
       </div>
       <div className="block-bd">
@@ -53,9 +53,10 @@ function DataBody() {
   if (!m) return <Shell id="data" status={<Tag kind="warn">Choose data</Tag>}><p className="muted">Link a folder or upload files.</p></Shell>;
   const extra = Object.keys(m.extra_sets).length;
   return (
-    <Shell id="data" side={`v${m.version}`} status={<Tag kind="ok">Ready</Tag>}>
+    <Shell id="data" side={`v${m.version}`} status={<span className="tagrow"><Tag kind="ok">Ready</Tag>{m.synthetic && <Tag kind="later">Synthetic</Tag>}</span>}>
       <div className="block-title">{m.name}</div>
-      <KV k={m.source.kind === "link" ? "Linked folder" : "Uploaded"} v={`${m.files.length} files`} />
+      <KV k={{ link: "Linked folder", upload: "Uploaded", synthetic: "Generated", download: "Downloaded", draft: "Written by an agent" }[m.source.kind] ?? "Source"}
+        v={`${m.files.length} files`} />
       <KV k="Rows" v={fmt(m.rows)} />
       {extra > 0 && <KV k="Extra evaluation sets" v={extra} />}
     </Shell>
@@ -106,9 +107,36 @@ function FeaturesBody() {
   const kinds = new Map(m?.columns.map((c) => [c.name, c.kind]));
   const text = cfg.fields.inputs.filter((c) => kinds.get(c) === "text" || kinds.get(c) === "complex").length;
   const other = cfg.fields.inputs.length - text;
+  const t = cfg.model.template;
+  if (t === "transformer") {
+    return (
+      <Shell id="features" title="Tokenizer" side="Subwords">
+        <KV k="From" v={cfg.model.base_model.split("/").at(-1)} />
+        <KV k="Longest input" v={`${cfg.model.max_length} tokens`} />
+      </Shell>
+    );
+  }
+  if (t === "textcnn") {
+    return (
+      <Shell id="features" title="Word ids" side="Own vocabulary">
+        <KV k="Vocabulary" v={`up to ${compact(cfg.model.vocab_size)}`} />
+        <KV k="Longest input" v={`${cfg.model.max_length} words`} />
+      </Shell>
+    );
+  }
+  if (t === "image") {
+    return (
+      <Shell id="features" title="Image prep" side="Pixels">
+        <KV k="Resize to" v={`${cfg.model.image_size} px`} />
+        <KV k="Training" v="Flips and crops" />
+      </Shell>
+    );
+  }
+  const emb = cfg.features.kind === "embeddings";
+  const analyzer = { word: `1–${cfg.features.ngram_max} word grams`, char_wb: `2–${cfg.features.char_ngram_max} char grams`, both: "Words and characters" }[cfg.features.analyzer];
   return (
-    <Shell id="features" side={text ? "TF-IDF" : "Tabular"}>
-      {text > 0 && <KV k="Text" v={`1–${cfg.features.ngram_max} grams`} />}
+    <Shell id="features" title={emb ? "Sentence embeddings" : undefined} side={text ? (emb ? "Frozen encoder" : "TF-IDF") : "Tabular"}>
+      {text > 0 && (emb ? <KV k="Encoder" v={cfg.features.encoder.split("/").at(-1)} /> : <KV k="Text" v={analyzer} />)}
       {other > 0 && <KV k="Other columns" v={other} />}
       <KV k="Width" v={est?.ready ? (est.in_exact ? fmt(est.in_dim) : `up to ${fmt(est.in_dim)}`) : "–"} />
     </Shell>
@@ -121,6 +149,20 @@ function LayersBody() {
   const setConfig = useStore((s) => s.setConfig);
   const select = useStore((s) => s.select);
   if (!cfg) return null;
+  if (!isDense(cfg.model.template)) {
+    const t = cfg.model.template;
+    const rows = est?.ready && est.layers.length > 2 && !est.layers.some((r) => r.name.startsWith("Layer ")) ? familyRows(est.layers) : null;
+    const side = t === "transformer" ? cfg.model.base_model.split("/").at(-1) : t === "image" ? cfg.model.backbone : `${cfg.model.kernel_sizes.length} filter widths`;
+    return (
+      <Shell id="layers" title={TEMPLATE_NAME[t]} side={side}>
+        {rows ? <LayerStack rows={rows} width={CATEGORY.layers.width - 26} variant="node" /> : <p className="muted">Working out the layers…</p>}
+        <div className="block-foot">
+          <span>{t === "textcnn" ? "Trained from scratch" : cfg.model.pretrained === false && t === "image" ? "Random start" : "Pretrained start"}</span>
+          <b>{est?.ready ? `${compact(est.trainable)} trainable` : "–"}</b>
+        </div>
+      </Shell>
+    );
+  }
   const hidden = cfg.model.template === "linear" ? [] : cfg.model.hidden;
   const rows = est?.layers?.length === hidden.length + 2 && est.layers.every((r, i) => i === 0 || i > hidden.length || r.units === hidden[i - 1].units)
     ? est.layers : localRows(hidden, est?.in_dim ?? cfg.features.max_features, est?.out_dim ?? 2);
@@ -180,7 +222,21 @@ function TrainerBody() {
       <KV k="Learning rate" v={cfg.train.lr} />
       <KV k="Batch, epochs" v={`${cfg.train.batch_size}, up to ${cfg.train.epochs}`} />
       <KV k="Device" v={cfg.train.device === "cpu" ? "CPU" : sys?.gpu ? sys.gpu.name : "CPU"} />
+      {cfg.train.max_minutes > 0 && <KV k="Time limit" v={`${cfg.train.max_minutes} min`} />}
     </Shell>
+  );
+}
+
+function Checks() {
+  const run = useStore((s) => s.activeRun);
+  const g = run?.summary?.gates;
+  const gold = run?.summary?.golden;
+  if (!g?.results.length && !gold) return null;
+  return (
+    <div className="tagrow">
+      {g && g.results.length > 0 && <Tag kind={g.passed ? "ok" : "bad"}>{g.results.filter((r) => r.passed).length} of {g.results.length} gates</Tag>}
+      {gold && <Tag kind={gold.passed === gold.n ? "ok" : "warn"}>{gold.passed} of {gold.n} golden</Tag>}
+    </div>
   );
 }
 
@@ -188,12 +244,15 @@ function EvaluatorBody() {
   const run = useStore((s) => s.activeRun);
   const ev = useStore((s) => s.evaluation);
   const setDrawer = useStore((s) => s.setDrawer);
-  const threshold = useStore((s) => s.config?.evaluate.threshold);
+  const cfg = useStore((s) => s.config);
+  const threshold = cfg?.evaluate.threshold;
   const set = ev?.sets.test ?? (ev ? Object.values(ev.sets)[0] : undefined);
   if (!run || !set) {
+    const n = (cfg?.evaluate.gates.length ?? 0), gold = cfg?.evaluate.golden.length ?? 0;
     return (
       <Shell id="evaluator" side="Test set">
         <p className="muted">Results appear here after a run: accuracy, macro F1, per-class scores, confusion and slices.</p>
+        {(n > 0 || gold > 0) && <KV k="Pass marks" v={`${n} gates, ${gold} golden tests`} />}
       </Shell>
     );
   }
@@ -201,6 +260,7 @@ function EvaluatorBody() {
     return (
       <Shell id="evaluator" side={`Run ${run.id}, ${set.set}`}>
         <div className="metric-pair"><div><b>{fmt(set.mae, 3)}</b><span>MAE</span></div><div><b>{fmt(set.r2, 3)}</b><span>R²</span></div></div>
+        <Checks />
         <button className="linkbtn" onPointerDown={(e) => e.stopPropagation()} onClick={() => setDrawer(true, "evaluation")}>Open report</button>
       </Shell>
     );
@@ -213,6 +273,7 @@ function EvaluatorBody() {
         <div><b>{pct(r.macro_f1)}</b><span>Macro F1</span></div>
       </div>
       <KV k={`Answered at ${threshold ?? r.abstention.threshold}`} v={`${fmt(r.abstention.routed)}, ${fmt(r.abstention.right)} right`} />
+      <Checks />
       <button className="linkbtn" onPointerDown={(e) => e.stopPropagation()} onClick={() => setDrawer(true, "evaluation")}>Open report</button>
     </Shell>
   );
@@ -220,13 +281,18 @@ function EvaluatorBody() {
 
 function ExportBody() {
   const run = useStore((s) => s.activeRun);
+  const ex = useStore((s) => s.exports);
+  const busy = useStore((s) => s.jobs.some((j) => j.kind === "export" && (j.status === "running" || j.status === "queued")));
   const done = run && (run.status === "done" || run.status === "stopped") && run.summary;
+  if (!done) return <Shell id="export"><p className="muted">Train a run, then export it to ONNX, INT8 or a ready-to-ship package.</p></Shell>;
+  const onnx = ex?.onnx, int8 = ex?.["onnx-int8"], pkg = ex?.package;
   return (
-    <Shell id="export" side={<Tag kind="later">Later</Tag>}>
-      {done ? <KV k="Checkpoint" v="best.safetensors" /> : <p className="muted">Train a run to save a checkpoint.</p>}
-      <KV k="ONNX and INT8" v="Coming in M4" />
-      {done && <KV k="Latency, CPU p50" v={`${fmt(run.summary!.latency.cpu?.p50, 2)} ms`} />}
-      {run?.seconds != null && done && <KV k="Trained in" v={duration(run.seconds)} />}
+    <Shell id="export" side={`Run ${run.id}`} status={busy ? <Tag kind="run">Exporting</Tag> : pkg ? <Tag kind="ok">Package ready</Tag> : onnx ? <Tag kind="ok">Exported</Tag> : <Tag kind="muted">Not exported</Tag>}>
+      {onnx ? <KV k="ONNX" v={`${fmt(onnx.mb, 1)} MB, ${onnx.parity?.label_agreement === 1 ? "matches" : pct(onnx.parity?.label_agreement)}`} />
+        : <KV k="Checkpoint" v="best.safetensors" />}
+      {int8 && <KV k="INT8" v={`${fmt(int8.mb, 1)} MB, ${pct(int8.parity?.label_agreement)} agree`} />}
+      <KV k="Latency, CPU p50" v={`${fmt(onnx?.parity?.ms_single_p50 ?? run.summary!.latency.cpu?.p50, 2)} ms`} />
+      {run.seconds != null && !onnx && <KV k="Trained in" v={duration(run.seconds)} />}
     </Shell>
   );
 }

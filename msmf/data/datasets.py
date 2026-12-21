@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -23,6 +26,11 @@ GROUP_NAMES = ("conversation_id", "conversation", "session_id", "group_id", "thr
 class DataError(ValueError):
     """A problem the user can fix (bad path, unsupported file, missing column)."""
 
+
+
+def _count_lines(p: Path) -> int:
+    with open(p, encoding="utf-8") as f:
+        return sum(1 for _ in f)
 
 def resolve_allowed(path_str: str, settings: Settings) -> Path:
     """Resolve a user path and refuse anything outside the allowed roots."""
@@ -44,7 +52,7 @@ def _write_parquet(df: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         df.to_parquet(path, index=False)
-    except Exception:  # mixed object columns: store them as text
+    except Exception:  # noqa: BLE001 - pyarrow raises several types for mixed object columns; store them as text
         df = df.copy()
         for c in df.columns:
             if df[c].dtype == object:
@@ -68,7 +76,10 @@ class DatasetStore:
         return out
 
     def _summary(self, m: dict) -> dict:
-        return {k: m[k] for k in ("id", "name", "version", "created", "source", "splits", "extra_sets", "rows", "skipped") if k in m}
+        out = {k: m[k] for k in ("id", "name", "version", "created", "splits", "extra_sets", "rows", "license", "synthetic", "description") if k in m}
+        out["source"] = {k: v for k, v in (m.get("source") or {}).items() if k in ("kind", "path", "repo", "url", "generator", "ref", "id")}
+        out["skipped"] = len(m.get("skipped") or [])
+        return out
 
     def get(self, dataset_id: str) -> dict:
         m = read_json(self.ws.dataset_dir(dataset_id) / "manifest.json")
@@ -77,10 +88,72 @@ class DatasetStore:
         return m
 
     # ---------- registration ----------
-    def link(self, path_str: str, name: str | None = None) -> dict:
+    def link(self, path_str: str, name: str | None = None, description: str = "", license: str | None = None) -> dict:
         target = resolve_allowed(path_str, self.settings)
+        extra = {"description": description, "license": license}
+        if target.is_dir() and not any(is_supported(p) for p in target.iterdir() if p.is_file()):
+            from .download import image_table
+
+            table = image_table(target)
+            if table:
+                staging = self._staging("images")
+                files = []
+                for split, rows in table.items():
+                    pth = staging / f"{split}.jsonl"
+                    pd.DataFrame(rows).to_json(pth, orient="records", lines=True, force_ascii=False)
+                    files.append(pth)
+                return self._register(files, name or default_name(target), {"kind": "link", "path": str(target), "layout": "image folders"},
+                                      staging=staging, extra=extra)
         files = self._collect(target)
-        return self._register(files, name or default_name(target), {"kind": "link", "path": str(target)})
+        return self._register(files, name or default_name(target), {"kind": "link", "path": str(target)}, extra=extra)
+
+    def _staging(self, prefix: str) -> Path:
+        d = self.ws.uploads / f"{prefix}-{os.getpid()}-{np.random.randint(1_000_000_000)}"
+        d.mkdir(parents=True)
+        return d
+
+    def register_folder(self, folder: Path, files: list[Path], name: str, source: dict, extra: dict | None = None) -> dict:
+        """Register files that MSMF wrote itself (generated or downloaded); the folder moves into the dataset."""
+        return self._register(files, name, source, staging=folder, extra=extra)
+
+    # ---------- drafts: rows written by an agent, a few thousand at a time ----------
+    def draft_dir(self, draft: str) -> Path:
+        return self.ws.root / "drafts" / slugify(draft, "draft")
+
+    def write_rows(self, draft: str, split: str, rows: list[dict], replace: bool = False) -> dict:
+        from .io import SPLIT_NAMES
+
+        if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
+            raise DataError("rows must be a non-empty list of objects, one per row, such as {\"text\": \"...\", \"label\": \"...\"}.")
+        if len(rows) > 5000:
+            raise DataError("Send at most 5,000 rows per call; call again to add more.")
+        split = SPLIT_NAMES.get(split.lower(), split.lower())
+        if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", split):
+            raise DataError("split must be train, dev, test, or a short name for an extra evaluation set.")
+        d = self.draft_dir(draft)
+        d.mkdir(parents=True, exist_ok=True)
+        path = d / f"{split}.jsonl"
+        mode = "w" if replace else "a"
+        with open(path, mode, encoding="utf-8", newline="\n") as f:
+            f.writelines(json.dumps(r, ensure_ascii=False, default=str) + "\n" for r in rows)
+        counts = {p.stem: _count_lines(p) for p in sorted(d.glob("*.jsonl"))}
+        return {"draft": slugify(draft, "draft"), "splits": counts, "columns": sorted({k for r in rows for k in r})}
+
+    def finalize_draft(self, draft: str, name: str | None = None, description: str = "", license: str | None = None,
+                       synthetic: bool = True) -> dict:
+        d = self.draft_dir(draft)
+        files = sorted(d.glob("*.jsonl")) if d.exists() else []
+        if not files:
+            raise DataError(f"Draft {draft} has no rows. Add rows with msmf_write_rows first.")
+        return self._register(files, name or draft, {"kind": "draft", "author": "agent"}, staging=d,
+                              extra={"description": description, "license": license, "synthetic": synthetic})
+
+    def delete(self, dataset_id: str) -> dict:
+        d = self.ws.dataset_dir(dataset_id)
+        if not (d / "manifest.json").exists():
+            raise DataError(f"Dataset {dataset_id} does not exist.")
+        shutil.rmtree(d)
+        return {"deleted": dataset_id}
 
     def upload(self, items: Iterable[tuple[str, Any]], name: str | None = None) -> dict:
         staging = self.ws.uploads / f"up-{os.getpid()}-{np.random.randint(1_000_000_000)}"
@@ -110,7 +183,8 @@ class DatasetStore:
             raise DataError(f"No CSV, TSV, JSONL, JSON or Parquet files in {target}.")
         return files
 
-    def _register(self, files: list[Path], name: str, source: dict, staging: Path | None = None) -> dict:
+    def _register(self, files: list[Path], name: str, source: dict, staging: Path | None = None, extra: dict | None = None) -> dict:
+        meta = dict(extra or {})
         hashes = [sha256_file(p) for p in files]
         slug = slugify(name, "dataset")
         # Same files already registered: reuse that version.
@@ -127,17 +201,19 @@ class DatasetStore:
         dataset_id = f"{slug}-v{version}"
         ddir = self.ws.dataset_dir(dataset_id)
         ddir.mkdir(parents=True, exist_ok=False)
-        if staging:  # uploads are kept inside the dataset folder
+        moved = None
+        if staging:  # uploads, drafts, downloads and generated files are kept inside the dataset folder
             raw = ddir / "raw"
-            staging.rename(raw)
-            files = [raw / p.name for p in files]
+            shutil.move(str(staging), str(raw))
+            files = [raw / p.relative_to(staging) for p in files]
+            moved = (str(staging), str(raw))
 
         frames: dict[str, list[pd.DataFrame]] = {}
         file_info, skipped = [], []
         for p, h in zip(files, hashes):
             try:
                 df = read_table(p)
-            except Exception as e:  # report which file failed and why
+            except Exception as e:  # noqa: BLE001 - report which file failed and why
                 if len(files) > 1:
                     skipped.append({"name": p.name, "reason": f"could not be read ({e})"})
                     continue
@@ -146,9 +222,16 @@ class DatasetStore:
             if len(files) > 1 and len(df) < 2:
                 skipped.append({"name": p.name, "reason": "holds a single record, not a table of rows"})
                 continue
+            if moved:  # file paths written while staging (downloaded images) now live under raw/
+                for c in df.columns:
+                    if df[c].dtype == object:
+                        col = df[c]
+                        hit = col.map(lambda v: isinstance(v, str) and v.startswith(moved[0]))
+                        if hit.any():
+                            df.loc[hit, c] = col[hit].map(lambda v: moved[1] + v[len(moved[0]):])
             split = split_for(p)
             frames.setdefault(split, []).append(df)
-            file_info.append({"name": p.name, "path": str(p), "split": split, "rows": int(len(df)),
+            file_info.append({"name": p.name, "path": str(p), "split": split, "rows": len(df),
                               "bytes": p.stat().st_size, "sha256": h})
         if not frames:
             shutil.rmtree(ddir, ignore_errors=True)
@@ -170,7 +253,7 @@ class DatasetStore:
         for split, dfs in frames.items():
             df = pd.concat(dfs, ignore_index=True) if len(dfs) > 1 else dfs[0]
             _write_parquet(df, ddir / "cache" / f"{split}.parquet")
-            (splits if split in STANDARD_SPLITS else extra)[split] = int(len(df))
+            (splits if split in STANDARD_SPLITS else extra)[split] = len(df)
         if not splits:  # no train/dev/test names: everything is one pool
             first = next(iter(extra))
             if len(extra) == 1:
@@ -181,7 +264,7 @@ class DatasetStore:
                 _write_parquet(pool, ddir / "cache" / "pool.parquet")
                 for k in extra:
                     (ddir / "cache" / f"{k}.parquet").unlink()
-                splits, extra = {"pool": int(len(pool))}, {}
+                splits, extra = {"pool": len(pool)}, {}
 
         base = "train" if "train" in splits else next(iter(splits))
         profile = profile_frame(pd.read_parquet(ddir / "cache" / f"{base}.parquet"))
@@ -190,7 +273,12 @@ class DatasetStore:
             "source": source, "fingerprint": sorted(hashes), "files": file_info, "skipped": skipped, "splits": splits, "extra_sets": extra,
             "rows": int(sum(splits.values()) + sum(extra.values())), "profile_split": base,
             "columns": profile["columns"], "suggest": profile["suggest"],
+            "description": meta.get("description") or "", "license": meta.get("license") or source.get("license"),
+            "synthetic": bool(meta.get("synthetic")),
         }
+        report = ddir / "raw" / "generation_report.json"
+        if report.exists():
+            manifest["generation"] = read_json(report)
         write_json(ddir / "manifest.json", manifest)
         return manifest
 
@@ -244,7 +332,7 @@ class DatasetStore:
                 notes.append(f"No dev file, so {dev_frac:.0%} of training rows became the dev set.")
             if "test" not in out:
                 out["train"], out["test"] = _carve(out["train"], test_frac / (1 - dev_frac), target if task == "classification" else None, group, seed + 1)
-                notes.append(f"No test file, so part of the training rows became the test set.")
+                notes.append("No test file, so part of the training rows became the test set.")
         else:
             parts = [self.load(dataset_id, s) for s in ("pool", "train", "dev", "test") if s in m["splits"]]
             pool = pd.concat(parts, ignore_index=True)
@@ -316,8 +404,24 @@ class DatasetStore:
             leak = sum(int(frames[s][group].astype(str).isin(tg).sum()) for s in ("dev", "test"))
             out.append({"level": "warn" if leak else "ok",
                         "text": f"{leak:,} dev or test rows share a {group} with training." if leak else f"No {group} appears in more than one split."})
+        text_in = next((c for c in inputs if c in frames["train"].columns and _kind(frames["train"][c]) == "text"), None)
+        if text_in:
+            near = _near_duplicates(frames["train"][text_in], {s: frames[s][text_in] for s in ("dev", "test")})
+            for s_, (n, ex) in near.items():
+                if n:
+                    out.append({"level": "warn", "text": f"{n:,} {s_} rows are near-copies of a training row (same text with tiny changes). "
+                                "Scores on {s_} will look better than on truly new text.".replace("{s_}", s_), "examples": ex})
         if task == "classification":
+            tr = frames["train"]
+            k = key(tr)
+            conflict = tr.assign(_k=k).groupby("_k")[target].nunique()
+            n_conf = int((conflict > 1).sum())
+            if n_conf:
+                out.append({"level": "warn", "text": f"{n_conf:,} training inputs appear with more than one label. Check them for label noise."})
             counts = frames["train"][target].astype(str).value_counts()
+            if len(counts) > 1 and counts.max() / max(1, counts.min()) >= 10:
+                out.append({"level": "warn", "text": f"The labels are imbalanced: {counts.idxmax()} has {counts.max() / max(1, counts.min()):.0f} times "
+                            f"the rows of {counts.idxmin()}. Keep class weights on, and judge by macro F1, not accuracy."})
             small = counts[counts < 10]
             if len(small):
                 out.append({"level": "warn", "text": f"{len(small)} labels have fewer than 10 training rows: {', '.join(small.index[:5])}."})
@@ -380,6 +484,8 @@ def _kind(col: pd.Series) -> str:
     if pd.api.types.is_numeric_dtype(x):
         return "category" if (pd.api.types.is_integer_dtype(x) and x.nunique() <= 12) else "numeric"
     s = x.astype(str).head(2000)
+    if s.str.lower().str.match(r".+\.(jpe?g|png|bmp|gif|webp|tiff?)$").mean() > 0.9:
+        return "image"
     if s.str.startswith(("[", "{")).mean() > 0.8:
         return "complex"
     avg = s.str.len().mean()
@@ -412,7 +518,6 @@ def profile_frame(df: pd.DataFrame) -> dict:
 
 
 def suggest_fields(cols: list[dict]) -> dict:
-    names = {c["name"].lower(): c for c in cols}
     short = {c["name"].split(".")[-1].lower(): c for c in cols}
     texts = [c for c in cols if c["kind"] == "text"]
     texts.sort(key=lambda c: (("text" in c["name"].lower()), c.get("words", {}).get("median", 0)), reverse=True)
@@ -422,8 +527,93 @@ def suggest_fields(cols: list[dict]) -> dict:
         target = cats[0]["name"] if cats else None
     slice_ = next((short[n]["name"] for n in SLICE_NAMES if n in short and short[n]["kind"] == "category" and short[n]["name"] != target), None)
     group = next((short[n]["name"] for n in GROUP_NAMES if n in short), None)
-    if texts:
+    images = [c for c in cols if c["kind"] == "image"]
+    if images:
+        inputs = [images[0]["name"]]
+    elif texts:
         inputs = [texts[0]["name"]]
     else:
         inputs = [c["name"] for c in cols if c["kind"] in ("numeric", "category") and c["name"] not in (target, slice_, group)]
     return {"inputs": inputs, "target": target, "slice": slice_, "group": group}
+
+
+def _near_duplicates(train: pd.Series, others: dict[str, pd.Series], limit: float = 0.9, sample: int = 3000) -> dict:
+    """Count dev/test texts that are near-copies (3-gram Jaccard >= limit) of a training text."""
+    from .synthetic import NearDuplicateFilter, jaccard, normalise, shingles
+
+    f = NearDuplicateFilter(1.0)
+    texts = train.dropna().astype(str)
+    if len(texts) > 60000:
+        texts = texts.sample(60000, random_state=0)
+    for t in texts:
+        f.add(t)
+    out = {}
+    for name, col in others.items():
+        col = col.dropna().astype(str)
+        if len(col) > sample:
+            col = col.sample(sample, random_state=0)
+        n, ex = 0, []
+        for t in col:
+            if normalise(t) in f.exact:
+                continue  # exact copies are reported by the duplicate check
+            sh = shingles(t)
+            cand: dict[int, int] = {}
+            for g in list(sh)[:40]:
+                for i in f.index.get(g, ())[:400]:
+                    cand[i] = cand.get(i, 0) + 1
+            best = max((i for i, h in cand.items() if h >= 3), key=lambda i: cand[i], default=None)
+            if best is not None and jaccard(sh, f.kept[best]) >= limit:
+                n += 1
+                if len(ex) < 3:
+                    ex.append(t[:160])
+        out[name] = (n, ex)
+    return out
+
+
+def dataset_card(m: dict, label_profile: dict | None = None, target: str | None = None) -> str:
+    """A datasheet in Markdown: where the data came from, its licence, size, columns and caveats."""
+    src = m.get("source") or {}
+    lines = [f"# Dataset card: {m['name']} (v{m['version']})", ""]
+    if m.get("description"):
+        lines += [m["description"], ""]
+    lines += ["## Source", ""]
+    kind = src.get("kind", "unknown")
+    where = src.get("repo") or src.get("url") or src.get("path") or src.get("ref") or ""
+    lines.append(f"- **Kind:** {kind}" + (f" ({src.get('generator')})" if src.get("generator") else ""))
+    if where:
+        lines.append(f"- **From:** {where}")
+    if src.get("revision"):
+        lines.append(f"- **Revision:** `{src['revision']}`")
+    lines.append(f"- **Licence:** {m.get('license') or 'not stated. Check before sharing any model trained on it.'}")
+    lines.append(f"- **Registered:** {m['created']} as `{m['id']}`")
+    lines.append(f"- **Synthetic:** {'yes' if m.get('synthetic') or kind in ('synthetic', 'draft') else 'no'}")
+    lines += ["", "## Size", "", "| Split | Rows |", "|---|---:|"]
+    for k, v in {**m.get("splits", {}), **m.get("extra_sets", {})}.items():
+        lines.append(f"| {k} | {v:,} |")
+    lines += ["", "## Columns", "", "| Column | Kind | Unique | Missing | Examples |", "|---|---|---:|---:|---|"]
+    for c in m.get("columns", []):
+        ex = "; ".join(e.replace("|", "/")[:40] for e in c.get("examples", [])[:2])
+        lines.append(f"| `{c['name']}` | {c['kind']} | {c['unique']:,} | {c['missing']:,} | {ex} |")
+    if label_profile and label_profile.get("classes"):
+        lines += ["", f"## Labels in `{target}`", "", "| Label | Rows |", "|---|---:|"]
+        for c in label_profile["classes"][:40]:
+            lines.append(f"| {c['label']} | {c['count']:,} |")
+    gen = m.get("generation")
+    if gen:
+        lines += ["", "## How it was generated", "", f"- **Generator:** {gen.get('generator')}, seed {gen.get('seed')}"]
+        if gen.get("model"):
+            lines.append(f"- **LLM:** {gen['model']} at {gen.get('endpoint')}")
+        if gen.get("rejected"):
+            lines.append("- **Rejected while generating:** " + ", ".join(f"{k} {v}" for k, v in gen["rejected"].items()))
+        for w in gen.get("warnings", []):
+            lines.append(f"- ⚠️ {w}")
+    if m.get("skipped"):
+        lines += ["", "## Files left out", ""] + [f"- {s['name']}: {s['reason']}" for s in m["skipped"]]
+    lines += ["", "## Caveats", ""]
+    if m.get("synthetic") or kind in ("synthetic", "draft"):
+        lines.append("- The data is synthetic. Scores measured on it say how well a model learned the generator, "
+                     "not how it will do on real inputs. Keep a real evaluation set.")
+    if not m.get("license"):
+        lines.append("- No licence is recorded.")
+    lines.append("- Check the splits for leakage with msmf_check_dataset before trusting test scores.")
+    return "\n".join(lines) + "\n"

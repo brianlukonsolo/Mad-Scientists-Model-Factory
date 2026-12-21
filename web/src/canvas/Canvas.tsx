@@ -36,7 +36,7 @@ export function Canvas() {
   const select = useStore((s) => s.select);
   const est = useStore((s) => s.estimate);
   const batch = useStore((s) => s.config?.train.batch_size ?? 0);
-  const hidden = useStore((s) => (s.config?.model.template === "linear" ? [] : s.config?.model.hidden ?? []));
+  const model = useStore((s) => s.config?.model);
 
   const nodes: BlockNode[] = useMemo(
     () => ORDER.map((id) => ({ id, type: "block", position: layout[id] ?? { x: 0, y: 0 }, data: { id }, draggable: true, selectable: false })),
@@ -48,15 +48,21 @@ export function Canvas() {
     if (est?.ready) {
       labels.split = `${fmt(est.train_rows)} training rows`;
       if (est.task === "classification") labels.output = `${est.out_dim} classes`;
-      labels.features = `${fmt(batch)} × ${est.in_exact ? fmt(est.in_dim) : `≤${fmt(est.in_dim)}`}`;
-      labels.layers = `${fmt(batch)} × ${fmt(hidden.length ? hidden[hidden.length - 1].units : est.in_dim)}`;
+      const t = model?.template ?? "mlp";
+      const hidden = t === "mlp" ? model?.hidden ?? [] : [];
+      // What flows along each wire, per model family: a batch of feature vectors, token ids, word ids or images.
+      labels.features = t === "transformer" ? `${fmt(batch)} × ${model!.max_length} tokens` : t === "textcnn" ? `${fmt(batch)} × ${model!.max_length} words`
+        : t === "image" ? `${fmt(batch)} × 3 × ${model!.image_size}²` : `${fmt(batch)} × ${est.in_exact ? fmt(est.in_dim) : `≤${fmt(est.in_dim)}`}`;
+      labels.layers = t === "textcnn" ? `${fmt(batch)} × ${fmt(model!.filters * model!.kernel_sizes.length)}`
+        : t === "transformer" || t === "image" ? `${fmt(batch)} × ${fmt(est.layers.at(-2)?.units ?? 0)}`
+        : `${fmt(batch)} × ${fmt(hidden.length ? hidden[hidden.length - 1].units : est.in_dim)}`;
     }
     return ORDER.slice(0, -1).map((id, i) => ({
       id: `${id}-${ORDER[i + 1]}`, source: id, target: ORDER[i + 1], type: "wire",
       sourceHandle: ROW_BREAKS.has(id) ? "b" : "r", targetHandle: ROW_BREAKS.has(id) ? "t" : "l",
       data: { label: labels[id] }, selectable: false, focusable: false,
     }));
-  }, [est, batch, hidden]);
+  }, [est, batch, model]);
 
   const onNodeClick: NodeMouseHandler<BlockNode> = (_, n) => select(n.data.id);
 

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fmt, type Manifest } from "../api";
 import { useStore } from "../store";
-import { Tag } from "../ui/controls";
+import { Seg, Tag } from "../ui/controls";
+import { DownloadPanel, GeneratePanel } from "./DataSources";
 
 type Listing = Awaited<ReturnType<typeof api.browse>>;
 
@@ -43,8 +44,11 @@ function DatasetCard({ m }: { m: Manifest }) {
   const [showSkipped, setShowSkipped] = useState(false);
   return (
     <div className="card">
-      <div className="card-hd"><b>{m.name}</b><Tag kind="ok">Version {m.version}</Tag></div>
+      <div className="card-hd"><b>{m.name}</b><span className="tagrow">{m.synthetic && <Tag kind="later">Synthetic</Tag>}<Tag kind="ok">Version {m.version}</Tag></span></div>
       {m.source.path && <p className="path" title={m.source.path}>{m.source.path}</p>}
+      {m.source.ref && <p className="path" title={m.source.ref}>{m.source.kind}: {m.source.ref}</p>}
+      {m.license && <div className="kv"><span>Licence</span><b>{m.license}</b></div>}
+      <a className="linkbtn" href={`/api/datasets/${m.id}/card`} target="_blank" rel="noreferrer">Open the dataset card</a>
       <table className="mini">
         <thead><tr><th>File</th><th>Used as</th><th className="r">Rows</th></tr></thead>
         <tbody>
@@ -77,6 +81,7 @@ export function DataInspector() {
   const [roots, setRoots] = useState<string[] | null>(null);
   const [rootsText, setRootsText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
+  const [mode, setMode] = useState<"link" | "generate" | "download">("link");
 
   const link = async (p: string) => {
     setBusy("Reading and profiling the files…");
@@ -113,6 +118,14 @@ export function DataInspector() {
       {manifest ? <DatasetCard m={manifest} /> : <p className="ins-p">Point at a folder of CSV, TSV, JSONL, JSON or Parquet files, or upload them. Files named train, dev and test become those splits; other files become extra evaluation sets.</p>}
 
       <div className="field">
+        <Seg label="Where the data comes from" value={mode} onChange={setMode}
+          options={[{ value: "link", label: "My files" }, { value: "generate", label: "Generate" }, { value: "download", label: "Download" }]} />
+      </div>
+      {mode === "generate" && <GeneratePanel />}
+      {mode === "download" && <DownloadPanel />}
+      {mode === "link" && <>
+
+      <div className="field">
         <div className="field-label">Link a folder or file</div>
         <div className="inline">
           <input className="text" placeholder={firstRoot ? `${firstRoot.replace(/[\\/]+$/, "")}${firstRoot.includes("\\") ? "\\" : "/"}my-dataset` : "Folder or file"} value={path} onChange={(e) => setPath(e.target.value)}
@@ -135,6 +148,7 @@ export function DataInspector() {
         </div>
       </div>
       {busy && <p className="busy">{busy}</p>}
+      </>}
 
       {others.length > 0 && (
         <div className="field">

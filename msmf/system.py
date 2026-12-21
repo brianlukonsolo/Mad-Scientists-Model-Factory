@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import platform
 import sys
 from importlib import metadata
@@ -18,7 +19,7 @@ def _nvml():
             pynvml.nvmlInit()
             _nvml_ready = True
         return pynvml if _nvml_ready else None
-    except Exception:
+    except Exception:  # noqa: BLE001 - no driver, no library or no GPU: report no GPU
         _nvml_ready = False
         return None
 
@@ -37,14 +38,12 @@ def gpu_info(index: int = 0) -> dict | None:
         util = nv.nvmlDeviceGetUtilizationRates(h)
         info = {"name": name.replace("NVIDIA GeForce ", ""), "full_name": name, "util": int(util.gpu),
                 "mem_used_gb": round(mem.used / 1e9, 2), "mem_total_gb": round(mem.total / 1e9, 2)}
-        try:
+        with contextlib.suppress(Exception):  # some GPUs and drivers do not report these
             info["temp_c"] = int(nv.nvmlDeviceGetTemperature(h, nv.NVML_TEMPERATURE_GPU))
             info["power_w"] = round(nv.nvmlDeviceGetPowerUsage(h) / 1000)
             info["power_limit_w"] = round(nv.nvmlDeviceGetEnforcedPowerLimit(h) / 1000)
-        except Exception:
-            pass
         return info
-    except Exception:
+    except Exception:  # noqa: BLE001 - GPU stats are optional
         return None
 
 

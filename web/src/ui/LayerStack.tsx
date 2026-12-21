@@ -15,7 +15,7 @@ export function LayerStack({ rows, width, variant, active, onPick }: Props) {
   const full = variant === "full";
   const rowH = full ? 24 : 13;
   const gap = full ? 18 : 9;
-  const labelW = full ? 64 : 50;
+  const labelW = full ? (rows.some((r) => r.label) ? 84 : 64) : 50;
   const rightW = full ? 96 : 70;
   const barMax = width - labelW - rightW - (full ? 16 : 10);
   const cx = labelW + (full ? 8 : 5) + barMax / 2;
@@ -47,11 +47,11 @@ export function LayerStack({ rows, width, variant, active, onPick }: Props) {
         if (isHidden) hiddenIdx += 1;
         const hi = hiddenIdx;
         const on = isHidden && active === hi;
-        const fill = r.kind === "input" ? `url(#${hatch})` : r.kind === "output" ? "#1E2321" : on ? "#5B3FD6" : "#7A5AF8";
-        const label = r.kind === "input" ? "Input" : r.kind === "output" ? "Output" : full ? r.name : `L${hi + 1}`;
+        const fill = r.kind === "input" ? `url(#${hatch})` : r.kind === "output" ? "#1E2321" : on ? "#5B3FD6" : r.frozen ? "#B9A8FB" : "#7A5AF8";
+        const label = r.kind === "input" ? "Input" : r.kind === "output" ? "Output" : full ? r.label ?? r.name : r.short ?? `L${hi + 1}`;
         const tip = r.kind === "input"
           ? `Input: ${fmt(r.units)} features (not drawn to scale)`
-          : `${r.name}: ${fmt(r.units)} units${r.activation ? `, ${r.activation}` : ""}${r.dropout ? `, dropout ${r.dropout}` : ""}, ${fmt(r.params)} parameters`;
+          : `${r.name}: ${fmt(r.units)} units${r.activation ? `, ${r.activation}` : ""}${r.dropout ? `, dropout ${r.dropout}` : ""}, ${fmt(r.params)} parameters${r.frozen ? ", frozen" : ""}`;
         return (
           <g key={i} className={isHidden && onPick ? "stack-row pick" : "stack-row"} onClick={isHidden && onPick ? () => onPick(hi) : undefined}>
             <title>{tip}</title>
@@ -80,4 +80,28 @@ export function localRows(hidden: { units: number; activation: string; dropout: 
   });
   rows.push({ name: "Output", kind: "output", units: outDim, params: prev * outDim + outDim, shape: [null, outDim] });
   return rows;
+}
+
+/**
+ * Rows for the pretrained and convolutional families, from the server estimate.
+ * Repeated encoder layers fold into one bar so a 22-layer encoder still fits on a block.
+ */
+export function familyRows(rows: LayerRow[]): LayerRow[] {
+  const out: LayerRow[] = [];
+  const enc = rows.filter((r) => /^Encoder layer/.test(r.name));
+  for (const r of rows) {
+    if (/^Encoder layer/.test(r.name)) {
+      if (r === enc[0]) {
+        const frozen = enc.filter((e) => e.name.includes("frozen")).length;
+        out.push({ ...r, name: `${enc.length} encoder layers${frozen ? `, ${frozen} frozen` : ""}`, short: `×${enc.length}`, label: `Encoder ×${enc.length}`,
+                   params: enc.reduce((a, e) => a + e.params, 0), frozen: frozen === enc.length });
+      }
+      continue;
+    }
+    const short = r.name === "Word embeddings" || r.name === "Token embeddings" ? "Emb" : r.name.startsWith("Conv width") ? `C${r.name.slice(11)}`
+      : r.name.includes("backbone") ? "CNN" : undefined;
+    const label = short === "Emb" ? "Embeddings" : short === "CNN" ? "Backbone" : short ? `Conv ${r.name.slice(11)}` : undefined;
+    out.push({ ...r, short, label, frozen: r.name.includes("(frozen)") });
+  }
+  return out;
 }
