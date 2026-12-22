@@ -4,7 +4,11 @@ import { pct, type Template } from "./api";
 import { Canvas } from "./canvas/Canvas";
 import { Drawer } from "./drawer/Drawer";
 import { Inspector } from "./inspector/Inspector";
-import { useStore, type NodeId } from "./store";
+import { Guide } from "./learn/Guide";
+import { Learn } from "./learn/Learn";
+import { useLearn } from "./learn/state";
+import { ConflictDialog, FolderRequests, PipelineMenu } from "./PipelineMenu";
+import { usesFeatures, useStore, type NodeId } from "./store";
 
 interface PaletteItem { label: string; node: NodeId; template?: Template; features?: "tfidf" | "embeddings" }
 const PALETTE: { group: string; color: string; items: PaletteItem[] }[] = [
@@ -16,7 +20,7 @@ const PALETTE: { group: string; color: string; items: PaletteItem[] }[] = [
   { group: "Model", color: "var(--layer)", items: [
     { label: "Hidden layers", node: "layers", template: "mlp" }, { label: "Linear", node: "layers", template: "linear" },
     { label: "Text CNN", node: "layers", template: "textcnn" }, { label: "Transformer fine-tune", node: "layers", template: "transformer" },
-    { label: "Image CNN", node: "layers", template: "image" }, { label: "Output", node: "output" },
+    { label: "Image CNN", node: "layers", template: "image" }, { label: "Custom plugin", node: "layers", template: "plugin" }, { label: "Output", node: "output" },
   ] },
   { group: "Train", color: "var(--train)", items: [{ label: "Trainer", node: "trainer" }] },
   { group: "Evaluate", color: "var(--eval)", items: [{ label: "Evaluator", node: "evaluator" }] },
@@ -37,6 +41,12 @@ function Brand() {
   );
 }
 
+function LearnButton() {
+  const page = useLearn((s) => s.page);
+  const open = useLearn((s) => s.open);
+  return <button className={`btn sm learnbtn ${page !== null ? "on" : ""}`} aria-pressed={page !== null} onClick={() => open(page === null ? "" : null)}>{page === null ? "Learn" : "Back to the canvas"}</button>;
+}
+
 function TopBar() {
   const cfg = useStore((s) => s.config);
   const saveState = useStore((s) => s.saveState);
@@ -46,18 +56,36 @@ function TopBar() {
   const startRun = useStore((s) => s.startRun);
   const checkShapes = useStore((s) => s.checkShapes);
   const busy = useStore((s) => s.dryrunBusy);
+  const past = useStore((s) => s.past.length);
+  const future = useStore((s) => s.future.length);
+  const undo = useStore((s) => s.undo);
+  const redo = useStore((s) => s.redo);
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement).closest("input, textarea, select");
+      if (typing || !(e.ctrlKey || e.metaKey)) return;
+      const k = e.key.toLowerCase();
+      if (k === "z" || k === "y") { e.preventDefault(); if (k === "y" || e.shiftKey) redo(); else undo(); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [undo, redo]);
   const openRun = useStore((s) => s.openRun);
   const setDrawer = useStore((s) => s.setDrawer);
   const ready = !!cfg?.dataset_id && !!cfg.fields.target && cfg.fields.inputs.length > 0;
-  const last = runs.find((r) => r.summary?.sets.test);
+  const pid = useStore((s) => s.pipeline?.id);
+  const last = runs.find((r) => r.pipeline_id === pid && r.summary?.sets.test?.accuracy != null);
   const running = sys?.queue.running != null;
   return (
     <header className="top">
       <Brand />
+      <LearnButton />
       <div className="crumb">
-        <span>Pipeline</span>
+        <PipelineMenu />
         <input aria-label="Pipeline name" value={cfg?.name ?? ""} onChange={(e) => setConfig((c) => { c.name = e.target.value; })} />
         <span className={`saved ${saveState}`}>{{ saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Not saved" }[saveState]}</span>
+        <button className="btn sm ghost" disabled={!past} title="Undo (Ctrl+Z)" aria-label="Undo" onClick={undo}>↶</button>
+        <button className="btn sm ghost" disabled={!future} title="Redo (Ctrl+Y)" aria-label="Redo" onClick={redo}>↷</button>
       </div>
       <div className="right">
         {last && (
@@ -77,6 +105,7 @@ function TopBar() {
 
 function Palette() {
   const [q, setQ] = useState("");
+  const plugins = useStore((s) => !!s.system?.plugins.enabled);
   const select = useStore((s) => s.select);
   const setConfig = useStore((s) => s.setConfig);
   const setTemplate = useStore((s) => s.setTemplate);
@@ -89,18 +118,18 @@ function Palette() {
       <input className="search" placeholder="Find a block" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Find a block" />
       <div className="groups">
         {PALETTE.map((g) => {
-          const items = g.items.filter((i) => !query || i.label.toLowerCase().includes(query));
+          const items = g.items.filter((i) => (i.template !== "plugin" || plugins) && (!query || i.label.toLowerCase().includes(query)));
           if (!items.length) return null;
           return (
             <div className="group" key={g.group}>
               <h4>{g.group}</h4>
               {items.map((i) => {
-                const dense = template === "linear" || template === "mlp";
+                const dense = usesFeatures(template);
                 const current = i.template ? template === i.template : i.features ? dense && fkind === i.features : false;
                 const na = !!i.features && !dense;
                 return (
                   <button key={i.label} className={`item ${na ? "later" : ""} ${current ? "current" : ""}`}
-                    title={na ? "Feature choices apply to the Linear and Hidden layers models" : undefined}
+                    title={na ? "Feature choices apply to the Linear, Hidden layers and plugin models" : undefined}
                     onClick={() => {
                       if (i.template && i.template !== template) setTemplate(i.template);
                       if (i.features && !na) setConfig((c) => { c.features.kind = i.features!; });
@@ -138,18 +167,22 @@ export default function App() {
   const ready = useStore((s) => s.ready);
   const error = useStore((s) => s.error);
   const toast = useStore((s) => s.toast);
+  const page = useLearn((s) => s.page);
   useEffect(() => { void init(); }, [init]);
   if (error) return <div className="fatal"><h1>MSMF cannot start</h1><p>{error}</p></div>;
   return (
     <ReactFlowProvider>
       <div className="app">
-        <TopBar />
+        {page !== null ? <><header className="top"><Brand /><LearnButton /></header><Learn page={page} /></> : <><TopBar />
         <Palette />
         <main className="center">
+          <FolderRequests />
+          <Guide />
           {ready ? <Canvas /> : <div className="canvas loading">Loading the factory floor…</div>}
           <Drawer />
         </main>
-        <Inspector />
+        <Inspector /></>}
+        <ConflictDialog />
         {toast && <div className={`toast ${toast.kind}`} role="status">{toast.text}</div>}
       </div>
     </ReactFlowProvider>

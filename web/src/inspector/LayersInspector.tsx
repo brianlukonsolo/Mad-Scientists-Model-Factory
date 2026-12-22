@@ -1,8 +1,8 @@
-import { useState } from "react";
-import { compact, duration, fmt, type Activation, type Backbone, type Config, type Layer, type Template } from "../api";
-import { PRESETS, TEMPLATE_NAME, funnel, isDense, layerShape, useStore } from "../store";
+import { useEffect, useState } from "react";
+import { api, compact, duration, fmt, type Activation, type Backbone, type Config, type Layer, type Plugin, type Template } from "../api";
+import { PRESETS, TEMPLATE_NAME, funnel, isDense, layerShape, useStore, usesFeatures } from "../store";
 import { LayerStack, familyRows, localRows } from "../ui/LayerStack";
-import { NumberInput, Row, Seg, Stepper, Switch } from "../ui/controls";
+import { DeleteButton, NumberInput, Row, Seg, Stepper, Switch } from "../ui/controls";
 
 const FAMILIES: { value: Template; inputs: string; note: string }[] = [
   { value: "linear", inputs: "Text, numbers", note: "Fastest. The baseline to beat." },
@@ -10,6 +10,7 @@ const FAMILIES: { value: Template; inputs: string; note: string }[] = [
   { value: "textcnn", inputs: "Text", note: "Learns word order from your data." },
   { value: "transformer", inputs: "Text", note: "Fine-tunes a pretrained encoder. Most accurate." },
   { value: "image", inputs: "Images", note: "Fine-tunes a pretrained vision backbone." },
+  { value: "plugin", inputs: "Text, numbers", note: "Your own PyTorch network, written here or by an agent." },
 ];
 
 // Encoders MSMF knows the size of. Any Hugging Face encoder id also works.
@@ -28,6 +29,7 @@ const BACKBONES: { value: Backbone; label: string }[] = [
 function FamilyPicker() {
   const t = useStore((s) => s.config!.model.template);
   const setTemplate = useStore((s) => s.setTemplate);
+  const plugins = useStore((s) => !!s.system?.plugins.enabled);
   const inputs = useStore((s) => s.config!.fields.inputs);
   const manifest = useStore((s) => s.manifest);
   const kinds = new Set(inputs.map((c) => manifest?.columns.find((x) => x.name === c)?.kind));
@@ -36,7 +38,7 @@ function FamilyPicker() {
     <div className="field">
       <div className="field-label">Model family</div>
       <div className="fams" role="radiogroup" aria-label="Model family">
-        {FAMILIES.map((f) => {
+        {FAMILIES.filter((f) => f.value !== "plugin" || plugins || t === "plugin").map((f) => {
           const mismatch = (f.value === "image") !== hasImage && kinds.size > 0;
           return (
             <button key={f.value} type="button" role="radio" aria-checked={t === f.value} className={`fam ${t === f.value ? "on" : ""} ${mismatch ? "dim" : ""}`}
@@ -59,12 +61,12 @@ function EstimateBox({ trainable }: { trainable?: number }) {
   const busy = useStore((s) => s.dryrunBusy);
   const checkShapes = useStore((s) => s.checkShapes);
   const gpuTotal = sys?.gpu?.mem_total_gb;
-  const dense = isDense(cfg.model.template);
+  const dense = usesFeatures(cfg.model.template);
   return (
     <div className="sum">
-      <div className="kv"><span>Trainable parameters</span><b>{fmt(trainable ?? est?.trainable)}</b></div>
+      <div className="kv"><span>Trainable parameters</span><b>{fmt(trainable ?? est?.trainable ?? (dry?.ok ? dry.trainable : null))}</b></div>
       {dense && <div className="kv"><span>Input width</span><b>{est?.ready ? (est.in_exact ? fmt(est.in_dim) : `up to ${fmt(est.in_dim)}`) : "–"}</b></div>}
-      <div className="kv"><span>GPU memory, estimate</span><b>{est ? `${est.memory.total_gb.toFixed(2)} GB${gpuTotal ? ` of ${gpuTotal.toFixed(0)}` : ""}` : "–"}</b></div>
+      <div className="kv"><span>GPU memory, estimate</span><b>{est?.memory ? `${est.memory.total_gb.toFixed(2)} GB${gpuTotal ? ` of ${gpuTotal.toFixed(0)}` : ""}` : "–"}</b></div>
       {dry?.ok && (
         <>
           <div className="kv"><span>Measured, per batch</span><b>{dry.ms_per_batch!.toFixed(2)} ms on {dry.device === "cuda" ? "GPU" : "CPU"}</b></div>
@@ -162,6 +164,84 @@ function ImagePanel() {
   );
 }
 
+const STARTER = `PLUGIN = {
+    "name": "my-network",
+    "summary": "One hidden layer.",
+    "options": {"width": 256},
+}
+
+
+def build(in_dim, out_dim, options):
+    from torch import nn
+
+    return nn.Sequential(nn.Linear(in_dim, options["width"]), nn.GELU(), nn.Linear(options["width"], out_dim))
+`;
+
+/** Write a network or change one. Agents do the same with msmf_save_plugin. */
+function PluginEditor({ name, start, onDone }: { name: string; start: string; onDone: (saved?: Plugin) => void }) {
+  const notify = useStore((s) => s.notify);
+  const [as, setAs] = useState(name);
+  const [code, setCode] = useState(start);
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try { const p = await api.savePlugin(as, code); notify(`Saved ${p.name}. Check shapes runs it once.`); onDone(p); } catch (e) { notify((e as Error).message, "error"); }
+    setBusy(false);
+  };
+  return (
+    <div className="field">
+      <div className="field-label">File name</div>
+      <input className="text" aria-label="File name" value={as} onChange={(e) => setAs(e.target.value)} />
+      <textarea className="text code" aria-label="Python code" spellCheck={false} rows={18} value={code} onChange={(e) => setCode(e.target.value)} />
+      <div className="tagrow"><button className="btn sm primary" disabled={busy || !as.trim()} onClick={() => void save()}>{busy ? "Saving…" : "Save network"}</button><button className="btn sm" onClick={() => onDone()}>Cancel</button></div>
+    </div>
+  );
+}
+
+function PluginPanel() {
+  const stamp = useStore((s) => JSON.stringify(s.system?.plugins)); // an agent may add one while this is open
+  const notify = useStore((s) => s.notify);
+  const [edit, setEdit] = useState<{ name: string; code: string } | null>(null);
+  const m = useStore((s) => s.config!.model);
+  const setConfig = useStore((s) => s.setConfig);
+  const [list, setList] = useState<{ enabled: boolean; installed: Plugin[] } | null>(null);
+  useEffect(() => { api.modelTypes().then((r) => setList(r.plugins), () => undefined); }, [stamp]);
+  const refresh = () => void api.modelTypes().then((r) => setList(r.plugins), () => undefined);
+  const usable = list?.installed.filter((p) => !p.error) ?? [];
+  const only = !m.plugin && usable.length === 1 ? usable[0].name : "";
+  useEffect(() => { if (only) setConfig((c) => { c.model.plugin = only; }); }, [only, setConfig]);
+  if (!list) return null;
+  const cur = list.installed.find((p) => p.name === m.plugin);
+  const options = { ...cur?.options, ...m.plugin_options };
+  const set = (k: string, v: unknown) => setConfig((c) => { c.model.plugin_options = { ...c.model.plugin_options, [k]: v }; });
+  return (
+    <>
+      <p className="ins-p">Runs a network you wrote in Python over the same features as the dense models. You and agents can both write one.</p>
+      {!list.enabled && <p className="warnline">Plugins are off. Remove MSMF_PLUGINS=off from .env and restart to use them.</p>}
+      <div className="field">
+        <div className="field-label">Plugin</div>
+        <select className="text" aria-label="Plugin" value={m.plugin} onChange={(e) => setConfig((c) => { c.model.plugin = e.target.value; c.model.plugin_options = {}; })}>
+          <option value="">Choose one</option>{list.installed.map((p) => <option key={p.file} value={p.name} disabled={!!p.error}>{p.name}</option>)}
+        </select>
+        {cur && <div className="field-hint">{cur.summary}</div>}
+        {list.installed.filter((p) => p.error).map((p) => <p key={p.file} className="errline">{p.file}: {p.error}</p>)}
+        {list.enabled && !edit && (
+          <div className="tagrow">
+            <button className="btn sm" onClick={() => setEdit({ name: "my_network", code: STARTER })}>Write a new one</button>
+            {cur && <button className="btn sm" onClick={() => void api.plugin(cur.name).then((p) => setEdit({ name: p.file.replace(/\.py$/, ""), code: p.code }), (e: Error) => notify(e.message, "error"))}>See or edit code</button>}
+            {cur?.editable && <DeleteButton onConfirm={() => void api.deletePlugin(cur.name).then(() => { notify(`Deleted ${cur.name}. Runs trained with it keep their copy.`); setConfig((c) => { c.model.plugin = ""; }); refresh(); }, (e: Error) => notify(e.message, "error"))} />}
+          </div>
+        )}
+      </div>
+      {edit && <PluginEditor key={edit.name} name={edit.name} start={edit.code} onDone={(p) => { setEdit(null); if (p) { setConfig((c) => { if (c.model.plugin !== p.name) c.model.plugin_options = {}; c.model.plugin = p.name; }); refresh(); } }} />}
+      {cur && Object.entries(options).map(([k, v]) => (typeof v === "boolean"
+        ? <Switch key={k} label={k} checked={v} onChange={(x) => set(k, x)} />
+        : <Row key={k} label={k}>{typeof v === "number" ? <NumberInput ariaLabel={k} value={v} onChange={(x) => set(k, x)} width={90} />
+          : <input className="text" aria-label={k} value={String(v)} onChange={(e) => set(k, e.target.value)} />}</Row>))}
+    </>
+  );
+}
+
 export function LayersInspector() {
   const t = useStore((s) => s.config!.model.template);
   return (
@@ -172,7 +252,8 @@ export function LayersInspector() {
           {t === "transformer" && <TransformerPanel />}
           {t === "textcnn" && <TextCnnPanel />}
           {t === "image" && <ImagePanel />}
-          <FamilyStack />
+          {t === "plugin" && <PluginPanel />}
+          {t !== "plugin" && <FamilyStack />}
           <EstimateBox />
         </>
       )}

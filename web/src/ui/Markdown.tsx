@@ -1,7 +1,12 @@
 import type { ReactNode } from "react";
+import type { MathNode } from "../api";
+import { MathView } from "../learn/MathView";
 
-/** Inline Markdown: `code`, **bold**, *italic* and [links](url). */
-function inline(text: string): ReactNode[] {
+type Maths = Record<string, MathNode>;
+
+/** Inline Markdown: `code`, **bold**, *italic*, [links](url), and $maths$ for texts that bring their parsed formulas. */
+function inline(text: string, math?: Maths): ReactNode[] {
+  if (math) return text.split(/\$([^$\n]+)\$/).flatMap((t, i) => (i % 2 ? [math[t] ? <MathView key={`m${i}`} node={math[t]} /> : t] : [<span key={`t${i}`}>{inline(t)}</span>]));
   const out: ReactNode[] = [];
   const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|((?<![\w])_[^_\n]+_(?![\w]))|(\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
@@ -26,7 +31,7 @@ function inline(text: string): ReactNode[] {
 const cells = (row: string) => row.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
 /** A small Markdown renderer for model and dataset cards: headings, paragraphs, lists, tables, code and quotes. */
-export function Markdown({ text }: { text: string }) {
+export function Markdown({ text, math }: { text: string; math?: Maths }) {
   let lines = text.replace(/\r\n/g, "\n").split("\n");
   if (lines[0] === "---") {
     const end = lines.indexOf("---", 1);
@@ -49,7 +54,7 @@ export function Markdown({ text }: { text: string }) {
     if (h) {
       const level = Math.min(4, h[1].length + 1);
       const Tag = `h${level}` as "h2" | "h3" | "h4";
-      blocks.push(<Tag key={k}>{inline(h[2])}</Tag>);
+      blocks.push(<Tag key={k}>{inline(h[2], math)}</Tag>);
       i++;
       continue;
     }
@@ -59,8 +64,8 @@ export function Markdown({ text }: { text: string }) {
       for (i += 2; i < lines.length && lines[i].trim().startsWith("|"); i++) rows.push(cells(lines[i]));
       blocks.push(
         <div key={k} className="md-table"><table className="mini">
-          <thead><tr>{head.map((c, j) => <th key={j}>{inline(c)}</th>)}</tr></thead>
-          <tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c)}</td>)}</tr>)}</tbody>
+          <thead><tr>{head.map((c, j) => <th key={j}>{inline(c, math)}</th>)}</tr></thead>
+          <tbody>{rows.map((r, ri) => <tr key={ri}>{r.map((c, j) => <td key={j}>{inline(c, math)}</td>)}</tr>)}</tbody>
         </table></div>,
       );
       continue;
@@ -70,19 +75,19 @@ export function Markdown({ text }: { text: string }) {
       const items: string[] = [];
       for (; i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i]); i++) items.push(lines[i].replace(/^\s*([-*]|\d+\.)\s+/, ""));
       const L = ordered ? "ol" : "ul";
-      blocks.push(<L key={k}>{items.map((t, j) => <li key={j}>{inline(t)}</li>)}</L>);
+      blocks.push(<L key={k}>{items.map((t, j) => <li key={j}>{inline(t, math)}</li>)}</L>);
       continue;
     }
     if (line.startsWith(">")) {
       const q: string[] = [];
       for (; i < lines.length && lines[i].startsWith(">"); i++) q.push(lines[i].replace(/^>\s?/, ""));
-      blocks.push(<blockquote key={k}>{inline(q.join(" "))}</blockquote>);
+      blocks.push(<blockquote key={k}>{inline(q.join(" "), math)}</blockquote>);
       continue;
     }
     const para: string[] = [];
     for (; i < lines.length && lines[i].trim() && !/^(#|```|\||>|\s*([-*]|\d+\.)\s)/.test(lines[i]); i++) para.push(lines[i]);
     if (!para.length) { para.push(line); i++; }
-    blocks.push(<p key={k}>{inline(para.join(" "))}</p>);
+    blocks.push(<p key={k}>{inline(para.join(" "), math)}</p>);
   }
   return <div className="md">{blocks}</div>;
 }

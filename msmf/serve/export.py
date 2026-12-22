@@ -158,6 +158,9 @@ def parity(loaded, onnx_path: Path, df, y_true: np.ndarray | None) -> dict:
         if loaded.task == "classification":
             agree += int((got.argmax(1) == ref.argmax(1)).sum())
             preds.append(got.argmax(1))
+        elif loaded.task == "multilabel":
+            cut = np.log(loaded.label_threshold / (1 - loaded.label_threshold))
+            agree += int(((got >= cut) == (ref >= cut)).all(1).sum())
         n += len(chunk)
     # one row at a time, for latency
     single = []
@@ -168,9 +171,9 @@ def parity(loaded, onnx_path: Path, df, y_true: np.ndarray | None) -> dict:
         single.append((time.perf_counter() - t0) * 1000)
     out = {"rows": n, "max_abs_diff": max_diff, "ms_per_row_batched": t_ort / max(n, 1) * 1000,
            "ms_single_p50": float(np.percentile(single, 50)) if single else None}
-    if loaded.task == "classification" and n:
+    if loaded.task != "regression" and n:
         out["label_agreement"] = agree / n
-        if y_true is not None:
+        if y_true is not None and preds:
             from sklearn.metrics import f1_score
 
             p = np.concatenate(preds)
@@ -182,6 +185,8 @@ def parity(loaded, onnx_path: Path, df, y_true: np.ndarray | None) -> dict:
 def export_json_weights(loaded, path: Path) -> None:
     if loaded.meta["family"] != "vector":
         raise ValueError("JSON weights are only offered for linear and MLP models. Use ONNX for this model.")
+    if loaded.adapter.spec.template == "plugin":
+        raise ValueError("JSON weights are not offered for plugin networks. Use ONNX.")
     sd = {k: v.detach().cpu().float().numpy() for k, v in loaded.net.state_dict().items()}
     total = sum(v.size for v in sd.values())
     if total > 5_000_000:
@@ -207,6 +212,7 @@ def bundle_info(loaded) -> dict:
     """Everything predict.py needs besides the ONNX file."""
     fam, a = loaded.meta["family"], loaded.adapter
     b = {"format": "msmf-bundle-v1", "family": fam, "task": loaded.task, "labels": loaded.labels, "temperature": loaded.temperature,
+         "threshold": loaded.threshold, "label_threshold": loaded.label_threshold,
          "y_scale": loaded.y_scale, "inputs": loaded.meta["inputs"]}
     if fam == "vector":
         b["featurizer"] = "featurizer.json"
@@ -370,7 +376,7 @@ def _check_package(stage: Path, loaded) -> dict:
         return {"skipped": "needs single-column text inputs to self-test"}
     ours = loaded.predict(rows, top_k=1)
     theirs = model.predict(rows)
-    if loaded.task == "classification":
+    if loaded.task != "regression":
         agree = sum(a["label"] == b["label"] for a, b in zip(ours, theirs))
         return {"rows": len(rows), "label_agreement": agree / len(rows)}
     diff = max(abs(a["value"] - b["value"]) for a, b in zip(ours, theirs))

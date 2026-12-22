@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from ..models.spec import PipelineConfig
+from .queue import FINAL
 
 DEFAULT_SPACES: dict[str, dict[str, dict]] = {
     "linear": {"train.lr": {"type": "float", "low": 1e-4, "high": 3e-2, "log": True},
@@ -31,6 +32,8 @@ DEFAULT_SPACES: dict[str, dict[str, dict]] = {
                     "train.weight_decay": {"type": "float", "low": 0.0, "high": 0.1}},
     "image": {"train.lr": {"type": "float", "low": 5e-5, "high": 1e-3, "log": True},
               "model.head_dropout": {"type": "float", "low": 0.0, "high": 0.5}},
+    "plugin": {"train.lr": {"type": "float", "low": 1e-4, "high": 1e-2, "log": True},
+               "train.weight_decay": {"type": "float", "low": 1e-5, "high": 0.1, "log": True}},
 }
 
 
@@ -126,7 +129,7 @@ def run_sweep(ctx, factory, base_config: dict, pipeline_id: str | None, space: d
                         if not pruned and trial.should_prune():
                             pruned = True
                             factory.runs.stop(run_id)
-            if r.get("status") in ("done", "failed", "stopped", "cancelled", "interrupted"):
+            if not r or r["status"] in FINAL:
                 break
             time.sleep(1.0)
         r = factory.runs.get(run_id) or {}
@@ -158,7 +161,8 @@ def run_sweep(ctx, factory, base_config: dict, pipeline_id: str | None, space: d
             importance = {k: round(v, 3) for k, v in optuna.importance.get_param_importances(study).items()}
     return {"sweep": sweep_dir.name, "metric": "dev macro F1" if task_is_cls else "dev -RMSE", "trials": results, "best": best,
             "importance": importance,
-            "next": "Check the best run on the test set with msmf_get_evaluation, then retrain it with 2 more seeds before trusting a small gain."}
+            "next": "msmf_apply_run copies the best run's settings into the pipeline. Then msmf_repeat_training shows whether the gain holds over "
+                    "several seeds, and msmf_get_evaluation gives its test score."}
 
 
 def default_space(template: str) -> dict:

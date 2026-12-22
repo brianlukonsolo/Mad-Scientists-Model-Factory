@@ -47,14 +47,14 @@ export function Canvas() {
     const labels: Partial<Record<NodeId, string>> = {};
     if (est?.ready) {
       labels.split = `${fmt(est.train_rows)} training rows`;
-      if (est.task === "classification") labels.output = `${est.out_dim} classes`;
+      if (est.task !== "regression") labels.output = `${est.out_dim} ${est.task === "multilabel" ? "labels" : "classes"}`;
       const t = model?.template ?? "mlp";
       const hidden = t === "mlp" ? model?.hidden ?? [] : [];
       // What flows along each wire, per model family: a batch of feature vectors, token ids, word ids or images.
       labels.features = t === "transformer" ? `${fmt(batch)} × ${model!.max_length} tokens` : t === "textcnn" ? `${fmt(batch)} × ${model!.max_length} words`
         : t === "image" ? `${fmt(batch)} × 3 × ${model!.image_size}²` : `${fmt(batch)} × ${est.in_exact ? fmt(est.in_dim) : `≤${fmt(est.in_dim)}`}`;
       labels.layers = t === "textcnn" ? `${fmt(batch)} × ${fmt(model!.filters * model!.kernel_sizes.length)}`
-        : t === "transformer" || t === "image" ? `${fmt(batch)} × ${fmt(est.layers.at(-2)?.units ?? 0)}`
+        : t === "transformer" || t === "image" || t === "plugin" ? `${fmt(batch)} × ${fmt(est.layers.at(-2)?.units ?? 0)}`
         : `${fmt(batch)} × ${fmt(hidden.length ? hidden[hidden.length - 1].units : est.in_dim)}`;
     }
     return ORDER.slice(0, -1).map((id, i) => ({

@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, duration, fmt, pct, type CardFields, type Check, type Column, type Config, type Gate, type TargetProfile } from "../api";
-import { isDense, useStore } from "../store";
+import { api, duration, fmt, pct, type CardFields, type Check, type Column, type Config, type Gate, type GoldenCase, type TargetProfile } from "../api";
+import { isDense, usesFeatures, useStore } from "../store";
 import { NumberInput, Row, Seg, Switch, Tag } from "../ui/controls";
 import { ENCODERS } from "./LayersInspector";
+import { TryIt } from "./Predict";
+import { Repeat, Tuning } from "./Tuning";
 
 type Role = "input" | "target" | "slice" | "group" | "ignore";
 const KIND_LABEL: Record<Column["kind"], string> = { text: "Text", numeric: "Number", category: "Category", complex: "List or object", image: "Image path", empty: "Empty" };
@@ -18,11 +20,12 @@ function roleOf(f: Config["fields"], col: string): Role {
 function useTarget(): TargetProfile | null {
   const id = useStore((s) => s.config?.dataset_id);
   const target = useStore((s) => s.config?.fields.target);
+  const task = useStore((s) => s.config?.fields.task);
   const [p, setP] = useState<TargetProfile | null>(null);
   useEffect(() => {
     setP(null);
-    if (id && target) api.target(id, target).then(setP, () => setP(null));
-  }, [id, target]);
+    if (id && target) api.target(id, target, task).then(setP, () => setP(null));
+  }, [id, target, task]);
   return p;
 }
 
@@ -87,8 +90,11 @@ export function FieldsInspector() {
       </div>
       <div className="field">
         <div className="field-label">Task</div>
-        <Seg label="Task" value={cfg.fields.task} onChange={(v) => setConfig((c) => { c.fields.task = v; })}
-          options={[{ value: "auto", label: `Auto${target ? ` (${target.task === "classification" ? "classify" : "regress"})` : ""}` }, { value: "classification", label: "Classify" }, { value: "regression", label: "Regress" }]} />
+        <select className="text" aria-label="Task" value={cfg.fields.task} onChange={(e) => setConfig((c) => { c.fields.task = e.target.value as typeof c.fields.task; })}>
+          <option value="auto">Work it out from the column{target && cfg.fields.task === "auto" ? `: ${{ classification: "one label", multilabel: "several labels", regression: "a number" }[target.task]}` : ""}</option>
+          <option value="classification">One label per row</option><option value="multilabel">Several labels per row</option><option value="regression">A number</option>
+        </select>
+        {(cfg.fields.task === "multilabel" || target?.task === "multilabel") && <div className="field-hint">Labels in one cell can be a list, or text split by | ; or commas.</div>}
       </div>
       {target?.classes && (
         <div className="field">
@@ -139,6 +145,14 @@ export function SplitInspector() {
           <Row label="Seed"><NumberInput ariaLabel="Seed" value={cfg.split.seed} integer onChange={(v) => setConfig((c) => { c.split.seed = v; })} width={110} /></Row>
         </>
       )}
+      <Row label="Cross-validation folds" hint="0 is off. Train and dev are pooled; test never moves">
+        <NumberInput ariaLabel="Cross-validation folds" value={cfg.split.folds} min={0} max={20} integer onChange={(v) => setConfig((c) => { c.split.folds = v === 1 ? 0 : v; c.split.fold = Math.min(c.split.fold, Math.max(0, v - 1)); })} width={80} />
+      </Row>
+      {cfg.split.folds >= 2 && (
+        <Row label="Fold used as dev" hint="Repeat training, on the Trainer block, runs them all">
+          <NumberInput ariaLabel="Fold used as dev" value={cfg.split.fold + 1} min={1} max={cfg.split.folds} integer onChange={(v) => setConfig((c) => { c.split.fold = v - 1; })} width={80} />
+        </Row>
+      )}
       {sp && (
         <table className="mini">
           <tbody>
@@ -173,7 +187,7 @@ export function FeaturesInspector() {
   const kinds = new Map(m?.columns.map((c) => [c.name, c.kind]));
   const f = cfg.features;
   const t = cfg.model.template;
-  if (!isDense(t)) {
+  if (!usesFeatures(t)) {
     return (
       <>
         <p className="ins-p">{t === "transformer" ? `Text is split into subword tokens by the tokenizer of ${cfg.model.base_model}. Several text columns are joined with a separator.`
@@ -258,14 +272,14 @@ export function OutputInspector() {
   const est = useStore((s) => s.estimate);
   const setConfig = useStore((s) => s.setConfig);
   const target = useTarget();
-  const cls = !est?.ready || est.task === "classification";
+  const cls = !est?.ready || est.task !== "regression", multi = !!est?.ready && est.task === "multilabel";
   return (
     <>
-      <p className="ins-p">{cls ? "One unit per label. Softmax turns them into confidences that add up to 1." : "One unit that predicts the number directly."}</p>
+      <p className="ins-p">{multi ? "One unit per label. Each gets its own yes or no, so a row can have several labels or none." : cls ? "One unit per label. Softmax turns them into confidences that add up to 1." : "One unit that predicts the number directly."}</p>
       <div className="sum">
-        <div className="kv"><span>Task</span><b>{cls ? "Classification" : "Regression"}</b></div>
+        <div className="kv"><span>Task</span><b>{multi ? "Several labels" : cls ? "Classification" : "Regression"}</b></div>
         <div className="kv"><span>Output units</span><b>{est?.ready ? est.out_dim : "–"}</b></div>
-        <div className="kv"><span>Loss</span><b>{cls ? "Cross-entropy" : "Mean squared error"}</b></div>
+        <div className="kv"><span>Loss</span><b>{multi ? "Binary cross-entropy" : cls ? "Cross-entropy" : "Mean squared error"}</b></div>
       </div>
       {cls && (
         <>
@@ -314,46 +328,9 @@ export function TrainerInspector() {
       {dry?.ok && dry.epoch_seconds != null && (
         <div className="sum"><div className="kv"><span>Longest possible run</span><b>about {duration(dry.epoch_seconds * t.epochs)}</b></div></div>
       )}
-      <Sweep />
+      <Tuning />
+      <Repeat />
     </>
-  );
-}
-
-function Sweep() {
-  const pipeline = useStore((s) => s.pipeline);
-  const track = useStore((s) => s.track);
-  const notify = useStore((s) => s.notify);
-  const openRun = useStore((s) => s.openRun);
-  const ready = useStore((s) => !!s.config?.dataset_id && !!s.config.fields.target);
-  const saved = useStore((s) => s.saveState === "saved");
-  const [trials, setTrials] = useState(8);
-  const [busy, setBusy] = useState<string | null>(null);
-  const go = async () => {
-    if (!pipeline) return;
-    setBusy("Starting…");
-    try {
-      const ref = await api.sweep(pipeline.id, trials);
-      const job = await track(ref);
-      if (job.status === "done") {
-        const best = job.result?.best;
-        notify(best ? `Tuning finished. Best: run ${best.run_id}, dev score ${fmt(best.dev_score, 3)}.` : "Tuning finished.");
-        if (best?.run_id) void openRun(best.run_id, "evaluation");
-      } else notify(job.error ?? `Tuning ${job.status}.`, "error");
-    } catch (e) {
-      notify((e as Error).message, "error");
-    } finally {
-      setBusy(null);
-    }
-  };
-  return (
-    <div className="field">
-      <div className="field-label">Tune hyperparameters</div>
-      <p className="field-hint">Trains several short runs with different learning rates, sizes and dropout, guided by Optuna, and stops weak ones early. Each trial is a normal run you can open.</p>
-      <div className="inline">
-        <NumberInput ariaLabel="Trials" value={trials} min={2} max={100} integer onChange={setTrials} width={70} />
-        <button className="btn" disabled={!ready || !saved || !!busy} onClick={() => void go()}>{busy ? "Tuning…" : `Run ${trials} trials`}</button>
-      </div>
-    </div>
   );
 }
 
@@ -364,25 +341,30 @@ export function EvaluatorInspector() {
   const run = useStore((s) => s.activeRun);
   const setConfig = useStore((s) => s.setConfig);
   const setDrawer = useStore((s) => s.setDrawer);
-  const cls = !est?.ready || est.task === "classification";
+  const cls = !est?.ready || est.task !== "regression", multi = !!est?.ready && est.task === "multilabel";
   return (
     <>
       <p className="ins-p">Scores the best checkpoint on dev, test and every extra evaluation set{cfg.fields.slice ? `, broken down by ${cfg.fields.slice}` : ""}.</p>
-      {cls && (
+      {multi && (
+        <Row label="Label threshold" hint="A label counts at or above this probability">
+          <NumberInput ariaLabel="Label threshold" value={cfg.evaluate.label_threshold} min={0.01} max={0.99} onChange={(v) => setConfig((c) => { c.evaluate.label_threshold = v; })} width={80} />
+        </Row>
+      )}
+      {cls && !multi && (
         <Row label="Confidence to answer" hint="Below this, the model asks for clarification instead">
           <NumberInput ariaLabel="Confidence to answer" value={cfg.evaluate.threshold} min={0} max={1} onChange={(v) => setConfig((c) => { c.evaluate.threshold = v; })} width={80} />
         </Row>
       )}
-      {cls && (
+      {cls && !multi && (
         <Switch label="Calibrate confidence" hint="Fits a temperature on dev so 80% confidence means right about 80% of the time"
           checked={cfg.evaluate.calibrate} onChange={(v) => setConfig((c) => { c.evaluate.calibrate = v; })} />
       )}
       <Gates cls={cls} />
-      <Golden cls={cls} />
+      <Golden cls={cls} multi={multi} />
       <div className="field">
         <div className="field-label">Reports</div>
         <p className="field-hint">{cls
-          ? "Accuracy and macro F1 with 95% intervals, per-label precision and recall, confusion matrix, calibration, answer-or-ask curve, slices, confident mistakes, latency."
+          ? "The baseline, accuracy and macro F1 with 95% intervals, per-label precision and recall, confusion matrix, calibration, answer-or-ask curve, slices, confident mistakes, latency."
           : "MAE, RMSE and R², residuals, predicted against true, slices, largest errors, latency."}</p>
       </div>
       {ev && run && (
@@ -392,7 +374,7 @@ export function EvaluatorInspector() {
             <tbody>
               {Object.values(ev.sets).map((r) => (
                 <tr key={r.set}><td>{r.set}</td>
-                  {r.task === "classification" ? <><td className="r">{pct(r.accuracy)}</td><td className="r">{pct(r.macro_f1)}</td></> : <><td className="r">{fmt(r.mae, 3)}</td><td className="r">{fmt(r.r2, 3)}</td></>}
+                  {r.task !== "regression" ? <><td className="r">{pct(r.accuracy)}</td><td className="r">{pct(r.macro_f1)}</td></> : <><td className="r">{fmt(r.mae, 3)}</td><td className="r">{fmt(r.r2, 3)}</td></>}
                 </tr>
               ))}
             </tbody>
@@ -405,7 +387,7 @@ export function EvaluatorInspector() {
   );
 }
 
-const METRICS = ["macro_f1", "accuracy", "balanced_accuracy", "weighted_f1", "ece", "golden_pass_rate", "latency_cpu_p95", "mae", "rmse", "r2"];
+const METRICS = ["macro_f1", "micro_f1", "accuracy", "balanced_accuracy", "weighted_f1", "ece", "golden_pass_rate", "latency_cpu_p95", "mae", "rmse", "r2"];
 
 function Gates({ cls }: { cls: boolean }) {
   const gates = useStore((s) => s.config!.evaluate.gates);
@@ -437,35 +419,65 @@ function Gates({ cls }: { cls: boolean }) {
   );
 }
 
-function Golden({ cls }: { cls: boolean }) {
+/** One value per input column when the model reads several, plain text when it reads one. */
+function GoldenInput({ g, i, onChange }: { g: GoldenCase; i: number; onChange: (v: GoldenCase["input"]) => void }) {
+  const cols = useStore((s) => s.config!.fields.inputs);
+  const columns = useStore((s) => s.manifest?.columns);
+  if (cols.length < 2 && typeof g.input === "string") return <input className="text" aria-label={`Golden ${i + 1} input`} placeholder="Input text" value={g.input} onChange={(e) => onChange(e.target.value)} />;
+  const row = typeof g.input === "string" ? { [cols[0]]: g.input } : g.input;
+  const read = (c: string, v: string) => (columns?.find((x) => x.name === c)?.kind === "numeric" && v.trim() !== "" && String(Number(v)) === v ? Number(v) : v);
+  return (
+    <span className="golden-cols">{cols.map((c) => (
+      <input key={c} className="text" aria-label={`Golden ${i + 1}, ${c}`} placeholder={c} title={c} value={String(row[c] ?? "")} onChange={(e) => onChange({ ...row, [c]: read(c, e.target.value) })} />))}</span>
+  );
+}
+
+function Golden({ cls, multi }: { cls: boolean; multi: boolean }) {
   const golden = useStore((s) => s.config!.evaluate.golden);
   const setConfig = useStore((s) => s.setConfig);
   const target = useTarget();
   const res = useStore((s) => s.activeRun?.summary?.golden);
+  const cases = useStore((s) => s.evaluation?.golden?.cases);
   const labels = target?.classes?.map((c) => c.label) ?? [];
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const text = (g: GoldenCase) => (Array.isArray(g.expected) ? g.expected.join(", ") : String(g.expected));
   return (
     <div className="field">
       <div className="field-label">Golden tests</div>
       <p className="field-hint">Inputs the model must always get right, checked after every run{res ? `. Last run: ${res.passed} of ${res.n} passed` : ""}.</p>
-      {golden.map((g, i) => (
-        <div key={i} className="golden">
-          <input className="text" aria-label={`Golden ${i + 1} input`} placeholder="Input text" value={typeof g.input === "string" ? g.input : JSON.stringify(g.input)}
-            onChange={(e) => setConfig((c) => { c.evaluate.golden[i].input = e.target.value; })} />
-          {cls && labels.length ? (
-            <select aria-label={`Golden ${i + 1} expected label`} value={String(g.expected)} onChange={(e) => setConfig((c) => { c.evaluate.golden[i].expected = e.target.value; })}>
-              {!labels.includes(String(g.expected)) && <option value={String(g.expected)}>{String(g.expected) || "Choose"}</option>}
-              {labels.map((l) => <option key={l} value={l}>{l}</option>)}
-            </select>
-          ) : (
-            <input className="text" aria-label={`Golden ${i + 1} expected`} placeholder="Expected" value={String(g.expected)}
-              onChange={(e) => setConfig((c) => { c.evaluate.golden[i].expected = cls ? e.target.value : Number(e.target.value); })} />
-          )}
-          <button className="btn sm ghost" aria-label={`Remove golden test ${i + 1}`} onClick={() => setConfig((c) => { c.evaluate.golden.splice(i, 1); })}>✕</button>
-        </div>
-      ))}
-      <button className="linkbtn" onClick={() => setConfig((c) => { c.evaluate.golden.push({ input: "", expected: labels[0] ?? "", note: "" }); })}>Add a golden test</button>
+      {golden.map((g, i) => {
+        const last = cases?.find((c) => same(c.input, g.input) && same(c.expected, g.expected));
+        const edit = (patch: Partial<GoldenCase>) => setConfig((c) => { Object.assign(c.evaluate.golden[i], patch); });
+        return (
+          <div key={i} className="golden">
+            <GoldenInput g={g} i={i} onChange={(input) => edit({ input })} />
+            {cls && !multi && labels.length ? (
+              <select aria-label={`Golden ${i + 1} expected label`} value={text(g)} onChange={(e) => edit({ expected: e.target.value })}>
+                {!labels.includes(text(g)) && <option value={text(g)}>{text(g) || "Choose"}</option>}
+                {labels.map((l) => <option key={l} value={l}>{l}</option>)}
+              </select>
+            ) : <Expected key={text(g)} i={i} value={text(g)} multi={multi} cls={cls} onChange={(expected) => edit({ expected })} />}
+            <button className="btn sm ghost" aria-label={`Remove golden test ${i + 1}`} onClick={() => setConfig((c) => { c.evaluate.golden.splice(i, 1); })}>✕</button>
+            {!cls && <span className="gate-res inline mid"><span className="muted">May be off by</span><NumberInput ariaLabel={`Golden ${i + 1} tolerance`} value={g.tolerance ?? 0} min={0} onChange={(tolerance) => edit({ tolerance })} width={70} /></span>}
+            {last && <span className={`gate-res ${last.passed ? "ok" : "bad"}`}>{last.passed ? "Passed" : last.error ?? `Failed, got ${Array.isArray(last.got) ? last.got.join(", ") || "no label" : String(last.got)}`}</span>}
+          </div>
+        );
+      })}
+      <button className="linkbtn" onClick={() => setConfig((c) => { c.evaluate.golden.push({ input: "", expected: multi ? [] : cls ? labels[0] ?? "" : 0, note: "", tolerance: 0 }); })}>Add a golden test</button>
     </div>
   );
+}
+
+function Expected({ i, value, multi, cls, onChange }: { i: number; value: string; multi: boolean; cls: boolean; onChange: (v: GoldenCase["expected"]) => void }) {
+  const [text, setText] = useState(value);
+  const commit = () => {
+    if (text === value) return;
+    if (multi) onChange(text.split(",").map((s) => s.trim()).filter(Boolean));
+    else if (cls) onChange(text);
+    else if (text.trim() !== "" && Number.isFinite(Number(text))) onChange(Number(text));
+    else setText(value);
+  };
+  return <input className="text" aria-label={`Golden ${i + 1} expected`} placeholder={multi ? "Labels, with commas" : "Expected"} value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} />;
 }
 
 function EvaluateOther() {
@@ -475,14 +487,16 @@ function EvaluateOther() {
   const notify = useStore((s) => s.notify);
   const openRun = useStore((s) => s.openRun);
   const [ds, setDs] = useState("");
+  const [split, setSplit] = useState("");
   const [busy, setBusy] = useState(false);
   if (!run) return null;
   const others = datasets.filter((d) => d.id !== run.dataset_id);
   if (!others.length) return null;
+  const picked = others.find((d) => d.id === ds);
   const go = async () => {
     setBusy(true);
     try {
-      const job = await track(await api.evaluateOn(run.id, ds));
+      const job = await track(await api.evaluateOn(run.id, ds, split || undefined));
       if (job.status === "done") { notify(`Scored run ${run.id} on ${ds}.`); void openRun(run.id, "evaluation"); }
       else notify(job.error ?? `Scoring ${job.status}.`, "error");
     } catch (e) { notify((e as Error).message, "error"); }
@@ -493,10 +507,12 @@ function EvaluateOther() {
       <div className="field-label">Score on another dataset</div>
       <p className="field-hint">Check a model trained on synthetic data against real data, without retraining.</p>
       <div className="inline">
-        <select className="text" aria-label="Dataset to score on" value={ds} onChange={(e) => setDs(e.target.value)}>
+        <select className="text" aria-label="Dataset to score on" value={ds} onChange={(e) => { setDs(e.target.value); setSplit(""); }}>
           <option value="">Choose a dataset</option>
           {others.map((d) => <option key={d.id} value={d.id}>{d.name} v{d.version}</option>)}
         </select>
+        {picked && <select aria-label="Split to score on" value={split} onChange={(e) => setSplit(e.target.value)}><option value="">Main split</option>
+          {[...Object.keys(picked.splits), ...Object.keys(picked.extra_sets)].map((s) => <option key={s}>{s}</option>)}</select>}
         <button className="btn" disabled={!ds || busy} onClick={() => void go()}>{busy ? "Scoring…" : "Score"}</button>
       </div>
     </div>
@@ -514,6 +530,7 @@ const CARD_FIELDS: { key: keyof CardFields; label: string; rows: number; hint: s
   { key: "intended_use", label: "Intended use", rows: 2, hint: "Who uses it, where, for what" },
   { key: "out_of_scope", label: "Out of scope", rows: 2, hint: "Uses it was not built or tested for" },
   { key: "limitations", label: "Known limitations", rows: 2, hint: "Weak labels, slices, input styles" },
+  { key: "ethics", label: "Ethics and risks", rows: 2, hint: "Who could be harmed by a wrong answer, and what guards against it" },
   { key: "authors", label: "Authors", rows: 1, hint: "" },
   { key: "license", label: "Licence", rows: 1, hint: "e.g. MIT, or proprietary" },
 ];
@@ -583,33 +600,6 @@ export function ExportInspector() {
       <CardEditor runId={run.id} defaults={cfg.card} />
       <button className="btn wide" onClick={() => setDrawer(true, "card")}>Open the model card</button>
     </>
-  );
-}
-
-function TryIt({ runId }: { runId: number }) {
-  const [text, setText] = useState("");
-  const [out, setOut] = useState<Awaited<ReturnType<typeof api.predict>>["predictions"] | null>(null);
-  const [err, setErr] = useState<string | null>(null);
-  const go = async () => {
-    const lines = text.split("\n").map((l) => l.trim()).filter(Boolean).slice(0, 20);
-    if (!lines.length) return;
-    try { setOut((await api.predict(runId, lines)).predictions); setErr(null); } catch (e) { setErr((e as Error).message); }
-  };
-  return (
-    <div className="field">
-      <div className="field-label">Try the model</div>
-      <textarea className="text" rows={3} placeholder="One input per line" value={text} onChange={(e) => setText(e.target.value)} aria-label="Inputs to predict" />
-      <button className="btn sm" disabled={!text.trim()} onClick={() => void go()}>Predict</button>
-      {err && <p className="errline">{err}</p>}
-      {out && (
-        <ul className="preds">
-          {out.map((p, i) => (
-            <li key={i}><span>{text.split("\n").map((l) => l.trim()).filter(Boolean)[i]}</span>
-              <b>{p.label ?? fmt(p.value, 3)}</b>{p.confidence != null && <small>{pct(p.confidence, 0)}</small>}</li>
-          ))}
-        </ul>
-      )}
-    </div>
   );
 }
 

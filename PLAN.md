@@ -202,7 +202,7 @@ A model is a declarative JSON document, validated by Pydantic and compiled to a 
 
 ### 5.4 Advanced escape hatch
 
-A project can register a custom module in `plugins/<name>.py` that implements `build(spec) -> nn.Module`. Plugins are off by default and listed in Settings, because they run arbitrary code.
+A project can register a custom module in `plugins/<name>.py` that implements `build(spec) -> nn.Module`. Plugins run arbitrary code. Since 0.4.0 they are on by default and agents can write them; `MSMF_RESTRICT_AGENTS` and `MSMF_PLUGINS` limit that.
 
 ---
 
@@ -472,9 +472,32 @@ Each milestone ends with something usable.
 - **M6 done** except plugins: Optuna sweeps (dev only, median pruning) and image classification with five torchvision backbones.
 - **M7 done.** 36 MCP tools with annotations, resources, a prompt and a built-in guide; template, LLM, tabular and copula
   generators; Hugging Face, OpenML, Kaggle and URL downloads with licence and size checks; dataset cards; background jobs.
-  BOTIS AI Agent Engine has an optional secured proxy for the tools (`lib/msmf`, `--profile msmf`).
-- **Not built:** resume a stopped run, multi-label classification, LLM fine-tuning, object detection, plugins, stdio transport.
+- **Not built then:** resume a stopped run, multi-label classification, LLM fine-tuning, object detection, plugins, stdio transport.
+  0.4.0 added the first two and plugins.
 - **Tests (Docker):** 24 fast, 5 slow end-to-end trainings and 1 network test with a real pretrained model, all passing; ruff clean.
+
+### Status on 2026-12-21, version 0.3.0
+
+- **MCP server on its own.** `python -m msmf mcp` serves only `/mcp` and `/health`, with a required bearer token beyond loopback,
+  token rotation, an optional tenant check and DNS-rebinding protection. The dependency lists moved into the `msmf` folder
+  (`requirements.txt`, read by pyproject, and `requirements-torch.txt`), so the folder carries everything the server needs.
+- **BOTIS AI Agent Engine** runs a copy of the `msmf` folder as a default MCP server (`lib/msmf/msmf`, port 8067). Updating it
+  means copying the folder over and rebuilding.
+- **Known issue:** on small datasets the linear template's defaults (learning rate 0.001, batch 128, patience 8) stop before
+  the model learns. 300 template rows gave 36% test accuracy at the defaults and 92% dev accuracy with a learning rate of 0.03.
+- **Tests (Docker):** 27 fast tests passing; ruff clean.
+
+### Status on 2026-12-22, version 0.4.0
+
+- **Same abilities on both sides.** 64 MCP tools, each paired with a REST route that the canvas calls. `msmf/capabilities.py` is the list
+  and `tests/test_parity.py` enforces it. Agents may open folders and write plugin code; an optional
+  restriction, off by default, takes both away.
+- **Working together.** Revisions, history with restore, a three-way merge on the canvas, an activity log that tells people from agents,
+  live refresh, and one run queue and set of file locks for every MSMF process on a workspace.
+- **Training.** Resume from the last epoch, multi-label classification, folds, repeats over seeds and folds, custom sweep spaces, plugins that people and agents can write.
+- **After training.** Error explorer with label correction, batch prediction, run comparison on the canvas, releases with rollback, backups.
+- **BOTIS.** `docker-compose.botis.yml` opens the canvas on the workspace that BOTIS agents use.
+- **Not built:** LLM fine-tuning, object detection, segmentation, audio, stdio transport.
 
 ---
 
@@ -484,7 +507,7 @@ Each milestone ends with something usable.
 |---|---|
 | Training data or checkpoints synced to OneDrive | The workspace is a Docker volume; warning when a path is inside a synced folder |
 | The path picker exposes the whole disk | Allowed roots only, resolved real paths, symlink escapes refused, read-only access |
-| Loading untrusted model files | safetensors only; `torch.load(weights_only=True)` for any legacy file; plugins off by default |
+| Loading untrusted model files | safetensors only; `torch.load(weights_only=True)` for any legacy file; a restored backup's plugin code does not load until it is saved here |
 | Network exposure | Bound to `127.0.0.1`; strict CORS; no telemetry; Hugging Face access in offline mode with a local cache only |
 | GPU Docker friction on Windows | Docker Desktop with WSL 2 passes the GPU through; Check shapes and the palette show at once whether the GPU is visible |
 | Large files freeze the UI | Server-side paging for previews and errors; Parquet cache; uPlot for streaming |
@@ -498,3 +521,9 @@ Each milestone ends with something usable.
 1. Should the first golden test be the D.A.R.S. intent model (fast, linear) or the MiniLM router (the harder, more useful proof)?
 2. Is image classification needed soon, or can it wait until after M5?
 3. Should the repository stay private like D.A.R.S.?
+
+### Learn (2026-12-22)
+
+- **A course inside the app.** 48 lessons in Markdown under `msmf/course/lessons`, served to the canvas and to agents from the same files.
+- **Maths without a library.** `msmf/course/maths.py` reads a small LaTeX-like notation into a tree in which every symbol carries its explanation. The tests fail when a symbol has none.
+- **Guided mode uses the real app.** Steps point at controls by their visible names and check the real state (a setting, an open tab, a finished run), on a practice project that is created once.

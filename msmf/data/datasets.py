@@ -14,8 +14,8 @@ import numpy as np
 import pandas as pd
 
 from ..config import Settings
-from ..store import Workspace, now_iso, read_json, sha256_file, slugify, write_json
-from .io import is_supported, read_table, split_for
+from ..store import ACTOR, Workspace, now_iso, read_json, sha256_file, slugify, write_json
+from .io import holds_text, is_supported, parse_labels, read_table, split_for
 
 STANDARD_SPLITS = ("train", "dev", "test")
 TARGET_NAMES = ("label", "labels", "target", "class", "y", "mode", "intent", "category", "outcome")
@@ -36,6 +36,7 @@ def resolve_allowed(path_str: str, settings: Settings) -> Path:
     """Resolve a user path and refuse anything outside the allowed roots."""
     if not path_str.strip():
         raise DataError("Enter a folder or file path.")
+    settings.refresh()
     p = Path(os.path.expandvars(path_str.strip().strip('"'))).expanduser()
     try:
         real = p.resolve(strict=True)
@@ -45,7 +46,8 @@ def resolve_allowed(path_str: str, settings: Settings) -> Path:
         r = Path(root).resolve()
         if os.path.normcase(str(real)).startswith(os.path.normcase(str(r)).rstrip("\\/") + os.sep) or os.path.normcase(str(real)) == os.path.normcase(str(r)):
             return real
-    raise DataError(f"{real} is outside the allowed folders. Add its folder in Settings first.")
+    raise DataError(f"{real} is outside the allowed folders. Open its folder in the Data source block, or with "
+                    "msmf_add_folder.")
 
 
 def _write_parquet(df: pd.DataFrame, path: Path) -> None:
@@ -145,17 +147,21 @@ class DatasetStore:
         files = sorted(d.glob("*.jsonl")) if d.exists() else []
         if not files:
             raise DataError(f"Draft {draft} has no rows. Add rows with msmf_write_rows first.")
-        return self._register(files, name or draft, {"kind": "draft", "author": "agent"}, staging=d,
+        return self._register(files, name or draft, {"kind": "draft", "author": ACTOR.get()}, staging=d,
                               extra={"description": description, "license": license, "synthetic": synthetic})
 
     def delete(self, dataset_id: str) -> dict:
         d = self.ws.dataset_dir(dataset_id)
         if not (d / "manifest.json").exists():
             raise DataError(f"Dataset {dataset_id} does not exist.")
+        if any(c["kind"] == "image" for c in self.get(dataset_id)["columns"]):
+            heirs = [m["id"] for m in self.list() if (m.get("source") or {}).get("ref") == dataset_id]
+            if heirs:
+                raise DataError(f"{', '.join(heirs)} still uses the image files of {dataset_id}. Delete it first.")
         shutil.rmtree(d)
         return {"deleted": dataset_id}
 
-    def upload(self, items: Iterable[tuple[str, Any]], name: str | None = None) -> dict:
+    def upload(self, items: Iterable[tuple[str, Any]], name: str | None = None, extra: dict | None = None) -> dict:
         staging = self.ws.uploads / f"up-{os.getpid()}-{np.random.randint(1_000_000_000)}"
         staging.mkdir(parents=True)
         paths = []
@@ -171,7 +177,7 @@ class DatasetStore:
         if not paths:
             raise DataError("Choose at least one file to upload.")
         label = name or (paths[0].stem if len(paths) == 1 else "upload")
-        return self._register(paths, label, {"kind": "upload", "path": None}, staging=staging)
+        return self._register(paths, label, {"kind": "upload", "path": None}, staging=staging, extra=extra)
 
     def _collect(self, target: Path) -> list[Path]:
         if target.is_file():
@@ -224,7 +230,7 @@ class DatasetStore:
                 continue
             if moved:  # file paths written while staging (downloaded images) now live under raw/
                 for c in df.columns:
-                    if df[c].dtype == object:
+                    if holds_text(df[c]):
                         col = df[c]
                         hit = col.map(lambda v: isinstance(v, str) and v.startswith(moved[0]))
                         if hit.any():
@@ -297,13 +303,16 @@ class DatasetStore:
         rows = [{c: (v if isinstance(v, (int, float, bool)) or v is None else str(v)[:300]) for c, v in r.items()} for r in df.to_dict("records")]
         return {"split": split, "columns": list(df.columns), "rows": rows}
 
-    def target_profile(self, dataset_id: str, target: str) -> dict:
+    def target_profile(self, dataset_id: str, target: str, task: str | None = None) -> dict:
         m = self.get(dataset_id)
         df = self.load(dataset_id, m["profile_split"])
         if target not in df.columns:
             raise DataError(f"Column {target} is not in this dataset.")
         col = df[target]
-        task = infer_task(col)
+        task = task if task and task != "auto" else infer_task(col)
+        if task == "multilabel":
+            counts = col.dropna().map(parse_labels).explode().dropna().value_counts()
+            return {"task": task, "classes": [{"label": k, "count": int(v)} for k, v in counts.items()], "missing": int(col.isna().sum())}
         if task == "classification":
             counts = col.dropna().astype(str).value_counts()
             return {"task": task, "classes": [{"label": k, "count": int(v)} for k, v in counts.items()], "missing": int(col.isna().sum())}
@@ -325,8 +334,13 @@ class DatasetStore:
         if "pool" in m["splits"] or "train" not in m["splits"]:
             mode = "random"
 
+        def rows_of(s: str) -> pd.DataFrame:
+            # Remember where each row lives in the dataset, so a mistake found later can be corrected at its source.
+            df = self.load(dataset_id, s)
+            return df.assign(_split=s, _row=np.arange(len(df)))
+
         if mode == "files":
-            out = {s: self.load(dataset_id, s) for s in STANDARD_SPLITS if s in m["splits"]}
+            out = {s: rows_of(s) for s in STANDARD_SPLITS if s in m["splits"]}
             if "dev" not in out:
                 out["train"], out["dev"] = _carve(out["train"], dev_frac, target if task == "classification" else None, group, seed)
                 notes.append(f"No dev file, so {dev_frac:.0%} of training rows became the dev set.")
@@ -334,7 +348,7 @@ class DatasetStore:
                 out["train"], out["test"] = _carve(out["train"], test_frac / (1 - dev_frac), target if task == "classification" else None, group, seed + 1)
                 notes.append("No test file, so part of the training rows became the test set.")
         else:
-            parts = [self.load(dataset_id, s) for s in ("pool", "train", "dev", "test") if s in m["splits"]]
+            parts = [rows_of(s) for s in ("pool", "train", "dev", "test") if s in m["splits"]]
             pool = pd.concat(parts, ignore_index=True)
             strat = target if task == "classification" else None
             rest, test = _carve(pool, test_frac, strat, group, seed)
@@ -342,10 +356,19 @@ class DatasetStore:
             out = {"train": train, "dev": dev, "test": test}
             notes.append(f"Random split with seed {seed}: {len(train):,} train, {len(dev):,} dev, {len(test):,} test.")
 
+        folds = int(split_cfg.get("folds") or 0)
+        if folds >= 2:
+            fold = int(split_cfg.get("fold") or 0)
+            if fold >= folds:
+                raise DataError(f"split.fold must be below split.folds ({folds}).")
+            pool = pd.concat([out["train"], out["dev"]], ignore_index=True)
+            out["train"], out["dev"] = _fold(pool, folds, fold, target if task == "classification" else None, group, seed)
+            notes.append(f"Cross-validation fold {fold + 1} of {folds}: {len(out['train']):,} train, {len(out['dev']):,} dev. Test is unchanged.")
+
         needed = [c for c in (fields.get("inputs") or []) + [target] if c]
         unusable = []
         for name in m.get("extra_sets", {}):
-            df = self.load(dataset_id, name)
+            df = rows_of(name)
             if any(c not in df.columns for c in needed):
                 unusable.append(name)
                 continue
@@ -361,6 +384,15 @@ class DatasetStore:
         return out, notes
 
     def split_counts(self, dataset_id: str, split_cfg: dict) -> dict:
+        out = self._split_counts(dataset_id, split_cfg)
+        folds = int(split_cfg.get("folds") or 0)
+        if folds >= 2:
+            both = out["train"] + out["dev"]
+            out["dev"] = round(both / folds)
+            out["train"] = both - out["dev"]
+        return out
+
+    def _split_counts(self, dataset_id: str, split_cfg: dict) -> dict:
         m = self.get(dataset_id)
         s = m["splits"]
         mode = split_cfg.get("mode", "files")
@@ -386,7 +418,9 @@ class DatasetStore:
         missing = [c for c in inputs + [target] if c not in cols]
         if missing:
             return [{"level": "block", "text": f"Missing column: {', '.join(missing)}."}]
-        task = infer_task(self.load(dataset_id, m["profile_split"])[target])
+        task = fields.get("task")
+        if not task or task == "auto":
+            task = infer_task(self.load(dataset_id, m["profile_split"])[target])
         frames, notes = self.materialize(dataset_id, fields, split_cfg, task)
         out = [{"level": "info", "text": n} for n in notes]
         key = lambda df: df[inputs].astype(str).agg("\u241f".join, axis=1)
@@ -396,7 +430,12 @@ class DatasetStore:
             n = int(dup.sum())
             if n:
                 ex = frames[other].loc[dup, inputs[0]].astype(str).head(3).tolist()
-                out.append({"level": "warn", "text": f"{n:,} {other} rows have the same input as a training row.", "examples": ex})
+                share = n / max(1, len(frames[other]))
+                if other == "test":
+                    out.append({"level": "block", "text": f"{n:,} test rows ({share:.0%}) have the same input as a training row, so the test "
+                                "score would reward memory. Remove them from one side.", "examples": ex})
+                else:
+                    out.append({"level": "warn", "text": f"{n:,} dev rows ({share:.0%}) have the same input as a training row.", "examples": ex})
             else:
                 out.append({"level": "ok", "text": f"No {other} row repeats a training input."})
         if group:
@@ -411,14 +450,18 @@ class DatasetStore:
                 if n:
                     out.append({"level": "warn", "text": f"{n:,} {s_} rows are near-copies of a training row (same text with tiny changes). "
                                 "Scores on {s_} will look better than on truly new text.".replace("{s_}", s_), "examples": ex})
-        if task == "classification":
+        if task in ("classification", "multilabel"):
             tr = frames["train"]
             k = key(tr)
             conflict = tr.assign(_k=k).groupby("_k")[target].nunique()
             n_conf = int((conflict > 1).sum())
             if n_conf:
                 out.append({"level": "warn", "text": f"{n_conf:,} training inputs appear with more than one label. Check them for label noise."})
-            counts = frames["train"][target].astype(str).value_counts()
+            multi = task == "multilabel"
+            labels_of = (lambda df: df[target].map(parse_labels).explode().dropna()) if multi else (lambda df: df[target].astype(str))
+            counts = labels_of(tr).value_counts()
+            if not len(counts):
+                return out + [{"level": "block", "text": f"No labels were found in {target}."}]
             if len(counts) > 1 and counts.max() / max(1, counts.min()) >= 10:
                 out.append({"level": "warn", "text": f"The labels are imbalanced: {counts.idxmax()} has {counts.max() / max(1, counts.min()):.0f} times "
                             f"the rows of {counts.idxmin()}. Keep class weights on, and judge by macro F1, not accuracy."})
@@ -427,7 +470,7 @@ class DatasetStore:
                 out.append({"level": "warn", "text": f"{len(small)} labels have fewer than 10 training rows: {', '.join(small.index[:5])}."})
             else:
                 out.append({"level": "ok", "text": f"Every label has at least {int(counts.min()):,} training rows."})
-            unseen = set(frames["test"][target].astype(str)) - set(counts.index)
+            unseen = set(labels_of(frames["test"])) - set(counts.index)
             if unseen:
                 out.append({"level": "warn", "text": f"Test has labels never seen in training: {', '.join(sorted(unseen)[:5])}."})
         return out
@@ -464,8 +507,25 @@ def _carve(df: pd.DataFrame, frac: float, strat: str | None, group: str | None, 
     return a.reset_index(drop=True), b.reset_index(drop=True)
 
 
+def _fold(df: pd.DataFrame, folds: int, fold: int, strat: str | None, group: str | None, seed: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    from sklearn.model_selection import GroupKFold, KFold, StratifiedKFold
+
+    if len(df) < folds:
+        raise DataError(f"{len(df)} rows are too few for {folds} folds.")
+    if group and group in df.columns:
+        parts = GroupKFold(n_splits=folds).split(df, groups=df[group].astype(str))
+    elif strat and strat in df.columns and df[strat].astype(str).value_counts().min() >= folds:
+        parts = StratifiedKFold(folds, shuffle=True, random_state=seed).split(df, df[strat].astype(str))
+    else:
+        parts = KFold(folds, shuffle=True, random_state=seed).split(df)
+    a, b = list(parts)[fold]
+    return df.iloc[a].reset_index(drop=True), df.iloc[b].reset_index(drop=True)
+
+
 def infer_task(col: pd.Series) -> str:
     x = col.dropna()
+    if holds_text(x) and len(x) and x.head(500).astype(str).str.match(r"\s*\[.*\]\s*$", flags=re.DOTALL).mean() > 0.9:
+        return "multilabel"
     if pd.api.types.is_bool_dtype(x) or not pd.api.types.is_numeric_dtype(x):
         return "classification"
     if pd.api.types.is_integer_dtype(x) and x.nunique() <= 20:
@@ -521,7 +581,7 @@ def suggest_fields(cols: list[dict]) -> dict:
     short = {c["name"].split(".")[-1].lower(): c for c in cols}
     texts = [c for c in cols if c["kind"] == "text"]
     texts.sort(key=lambda c: (("text" in c["name"].lower()), c.get("words", {}).get("median", 0)), reverse=True)
-    target = next((short[n]["name"] for n in TARGET_NAMES if n in short and short[n]["kind"] in ("category", "numeric")), None)
+    target = next((short[n]["name"] for n in TARGET_NAMES if n in short and short[n]["kind"] in ("category", "numeric", "complex")), None)
     if not target:
         cats = [c for c in cols if c["kind"] == "category" and c["unique"] >= 2 and c["name"].lower() not in SLICE_NAMES]
         target = cats[0]["name"] if cats else None

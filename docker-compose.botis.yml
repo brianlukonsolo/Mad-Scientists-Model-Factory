@@ -1,0 +1,19 @@
+# Opens the canvas on the workspace that BOTIS agents use, so you both see the same pipelines, datasets and runs.
+# Start BOTIS once first, so its volumes exist. Then, in this folder:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.botis.yml up -d
+#
+# Both containers may run at once: they share one training queue and lock what they write.
+# To go back to your own workspace, run: docker compose up -d
+
+services:
+  msmf:
+    user: "10001"          # the user the BOTIS service writes files as
+
+volumes:
+  workspace:
+    external: true         # never created or removed from here
+    name: ${MSMF_BOTIS_WORKSPACE:-botis-ai-agent-engine_msmf-workspace}
+  models:
+    external: true
+    name: ${MSMF_BOTIS_MODELS:-botis-ai-agent-engine_msmf-models}

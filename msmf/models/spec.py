@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import difflib
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, Field
 
-Template = Literal["linear", "mlp", "textcnn", "transformer", "image"]
+Template = Literal["linear", "mlp", "textcnn", "transformer", "image", "plugin"]
 
 
 class LayerSpec(BaseModel):
@@ -36,6 +37,9 @@ class ModelSpec(BaseModel):
     pretrained: bool = True
     freeze_backbone: bool = False
     head_dropout: float = Field(0.1, ge=0.0, le=0.9)
+    # plugin: a custom network over the same features as linear and mlp (see msmf/plugins.py)
+    plugin: str = ""
+    plugin_options: dict = Field(default_factory=dict)
 
     def layers(self) -> list[LayerSpec]:
         return self.hidden if self.template == "mlp" else []
@@ -46,7 +50,7 @@ class FieldSpec(BaseModel):
     target: str | None = None
     slice: str | None = None
     group: str | None = None
-    task: Literal["auto", "classification", "regression"] = "auto"
+    task: Literal["auto", "classification", "multilabel", "regression"] = "auto"
 
 
 class SplitSpec(BaseModel):
@@ -54,6 +58,9 @@ class SplitSpec(BaseModel):
     dev: float = Field(0.1, gt=0, lt=0.5)
     test: float = Field(0.1, gt=0, lt=0.5)
     seed: int = 20261220
+    # Cross-validation: with folds >= 2, train and dev are pooled and fold number `fold` becomes dev. Test never moves.
+    folds: int = Field(0, ge=0, le=20)
+    fold: int = Field(0, ge=0, le=19)
 
 
 class FeatureSpec(BaseModel):
@@ -98,13 +105,15 @@ class GoldenCase(BaseModel):
     """An input the model must always get right. `input` is text, or a dict of column values."""
 
     input: str | dict
-    expected: str | float
+    expected: str | float | list[str]
     note: str = ""
+    tolerance: float = Field(0.0, ge=0, description="Regression: how far from expected still counts as right.")
 
 
 class EvalSpec(BaseModel):
     threshold: float = Field(0.6, ge=0.0, le=1.0)
     calibrate: bool = True
+    label_threshold: float = Field(0.5, gt=0.0, lt=1.0, description="Multi-label: a label is predicted at or above this probability.")
     gates: list[Gate] = Field(default_factory=list)
     golden: list[GoldenCase] = Field(default_factory=list)
 
@@ -135,12 +144,46 @@ class PipelineConfig(BaseModel):
 
 
 # Sensible starting points per template. Agents get these from msmf_list_model_types.
+def _model_in(annotation: Any) -> type[BaseModel] | None:
+    """The settings model inside an annotation such as list[Gate] or CardSpec | None."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        return annotation
+    return next((m for a in get_args(annotation) if (m := _model_in(a))), None)
+
+
+def _setting_paths(model: type[BaseModel], at: str = "") -> list[str]:
+    out = []
+    for name, f in model.model_fields.items():
+        out.append(at + name)
+        if inner := _model_in(f.annotation):
+            out += _setting_paths(inner, f"{at}{name}.")
+    return out
+
+
+def check_settings(patch: dict | None, model: type[BaseModel] = PipelineConfig, at: str = "") -> None:
+    """Refuse settings that don't exist. Saved pipelines ignore unknown fields so that old ones keep loading, but a
+    misplaced key in a new change would otherwise vanish and train something other than what was asked for."""
+    for key, value in (patch or {}).items():
+        path = f"{at}{key}"
+        field = model.model_fields.get(key)
+        if field is None:
+            known = _setting_paths(PipelineConfig)
+            near = [p for p in known if p.rsplit(".", 1)[-1] == key] or difflib.get_close_matches(path, known, n=3, cutoff=0.6)
+            hint = f"Did you mean {' or '.join(near[:3])}?" if near else f"Settings here: {', '.join(model.model_fields)}."
+            raise ValueError(f"There is no setting {path}. {hint}")
+        inner = _model_in(field.annotation)
+        for item in (value if isinstance(value, list) else [value]) if inner else []:
+            if isinstance(item, dict):
+                check_settings(item, inner, f"{path}.")
+
+
 TEMPLATE_DEFAULTS: dict[str, dict] = {
     "linear": {"train": {"lr": 1e-3, "batch_size": 128, "epochs": 30, "patience": 4}},
     "mlp": {"train": {"lr": 3e-4, "batch_size": 128, "epochs": 20, "patience": 3}},
     "textcnn": {"train": {"lr": 1e-3, "batch_size": 64, "epochs": 15, "patience": 3}},
     "transformer": {"train": {"lr": 3e-5, "batch_size": 32, "epochs": 5, "patience": 2, "warmup": 0.1}},
     "image": {"train": {"lr": 3e-4, "batch_size": 64, "epochs": 15, "patience": 3}},
+    "plugin": {"train": {"lr": 3e-4, "batch_size": 128, "epochs": 20, "patience": 3}},
 }
 
 MODEL_TYPES = [
@@ -159,4 +202,7 @@ MODEL_TYPES = [
     {"template": "image", "inputs": "images (a column of file paths)", "speed": "medium",
      "summary": "Fine-tunes a pretrained torchvision backbone (model.backbone).",
      "when": "Image classification or regression. Link a folder with one sub-folder per label."},
+    {"template": "plugin", "inputs": "text, numbers, categories", "speed": "depends on the plugin",
+     "summary": "A custom PyTorch network (model.plugin, model.plugin_options) over the same features as linear and mlp.",
+     "when": "The built-in templates fall short. Write your own network with msmf_save_plugin."},
 ]

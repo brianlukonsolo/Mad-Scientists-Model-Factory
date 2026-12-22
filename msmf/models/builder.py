@@ -65,7 +65,7 @@ def family_table(spec: ModelSpec, in_dim: int, out_dim: int) -> tuple[list[dict]
 
 
 def estimate(spec: ModelSpec, in_dim: int, out_dim: int, batch: int, train_rows: int | None = None) -> dict:
-    if spec.template not in ("linear", "mlp"):
+    if spec.template not in ("linear", "mlp", "plugin"):
         return _estimate_pretrained(spec, in_dim, out_dim, batch, train_rows)
     rows = layer_table(spec, in_dim, out_dim)
     trainable = sum(r["params"] for r in rows)
@@ -74,6 +74,11 @@ def estimate(spec: ModelSpec, in_dim: int, out_dim: int, batch: int, train_rows:
     acts_mb = batch * (in_dim + 4 * units) * 4 / 1e6
     total_gb = (weights_mb + acts_mb) / 1e3 + CUDA_CONTEXT_GB
     warnings = []
+    if spec.template == "plugin":
+        # Sizing it means running its code, which the API process never does. Better no number than a wrong one.
+        rows[1].update(name=f"Plugin {spec.plugin or '(none chosen)'}", params=0)
+        return {"layers": rows, "trainable": None, "memory": None,
+                "warnings": ["The size of a plugin network is known after Check shapes (msmf_estimate with dry_run=true) or a training run."]}
     if train_rows and trainable > 50 * train_rows:
         warnings.append(f"The model has {trainable / train_rows:.0f} parameters per training row, so it may memorise the data. Try fewer or narrower layers.")
     if in_dim > 50000 and rows[1]["units"] > 1024:
@@ -115,7 +120,11 @@ def _estimate_pretrained(spec: ModelSpec, in_dim: int, out_dim: int, batch: int,
                        "total_gb": round((weights_mb + acts_mb) / 1e3 + CUDA_CONTEXT_GB, 2)}, "warnings": warnings}
 
 
-def build(spec: ModelSpec, in_dim: int, out_dim: int):
+def build(spec: ModelSpec, in_dim: int, out_dim: int, plugin_file=None):
+    if spec.template == "plugin":
+        from .. import plugins
+
+        return plugins.build_network(plugin_file or plugins.find(spec.plugin), in_dim, out_dim, spec.plugin_options)
     import torch
     from torch import nn
 

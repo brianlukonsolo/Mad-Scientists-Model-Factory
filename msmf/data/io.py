@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import pandas as pd
@@ -23,6 +24,31 @@ def is_supported(path: Path) -> bool:
 
 def split_for(path: Path) -> str:
     return SPLIT_NAMES.get(path.stem.lower(), path.stem.lower())
+
+
+def parse_labels(v) -> list[str]:
+    """The labels in one multi-label cell: a JSON list, or text separated by | ; or a comma."""
+    if v is None or (isinstance(v, float) and math.isnan(v)):
+        return []
+    if isinstance(v, (list, tuple, set)):
+        items = v
+    else:
+        s = str(v).strip()
+        items = None
+        if s.startswith("["):
+            try:
+                items = json.loads(s)
+            except json.JSONDecodeError:
+                items = None
+        if not isinstance(items, list):
+            sep = next((c for c in "|;," if c in s), None)
+            items = s.split(sep) if sep else [s]
+    return sorted({str(x).strip() for x in items if x is not None and str(x).strip()})
+
+
+def holds_text(col: pd.Series) -> bool:
+    """True for columns of strings or mixed objects (pandas 3 gives plain strings their own dtype)."""
+    return pd.api.types.is_object_dtype(col) or pd.api.types.is_string_dtype(col)
 
 
 def read_table(path: Path) -> pd.DataFrame:

@@ -2,10 +2,12 @@ import { create } from "zustand";
 import {
   api, ApiError, FINAL, followJob, type Config, type DatasetSummary, type DryRun, type EvalBundle, type Estimate, type Exports, type Job, type JobRef,
   type Layer, type Manifest, type Pipeline, type Run, type RunEvent, type RunSummary, type SystemInfo, type Template,
+  type Changes,
 } from "./api";
+import { merge3, same } from "./merge";
 
 export type NodeId = "data" | "fields" | "split" | "features" | "layers" | "output" | "trainer" | "evaluator" | "export";
-export type DrawerTab = "training" | "evaluation" | "runs" | "card" | "jobs";
+export type DrawerTab = "data" | "training" | "evaluation" | "errors" | "runs" | "releases" | "card" | "jobs" | "activity" | "workspace";
 
 /** Starting points per model family, matching TEMPLATE_DEFAULTS in msmf/models/spec.py. */
 export const TEMPLATE_TRAIN: Record<Template, Partial<Config["train"]>> = {
@@ -14,11 +16,14 @@ export const TEMPLATE_TRAIN: Record<Template, Partial<Config["train"]>> = {
   textcnn: { lr: 1e-3, batch_size: 64, epochs: 15, patience: 3, warmup: 0.05 },
   transformer: { lr: 3e-5, batch_size: 32, epochs: 5, patience: 2, warmup: 0.1 },
   image: { lr: 3e-4, batch_size: 64, epochs: 15, patience: 3, warmup: 0.05 },
+  plugin: { lr: 3e-4, batch_size: 128, epochs: 20, patience: 3, warmup: 0.05 },
 };
 export const TEMPLATE_NAME: Record<Template, string> = {
-  linear: "Linear", mlp: "Dense network", textcnn: "Text CNN", transformer: "Transformer fine-tune", image: "Image CNN",
+  linear: "Linear", mlp: "Dense network", textcnn: "Text CNN", transformer: "Transformer fine-tune", image: "Image CNN", plugin: "Custom plugin",
 };
 export const isDense = (t: Template | undefined) => t === "linear" || t === "mlp";
+/** Models that read the feature block (TF-IDF or embeddings) rather than raw text or images. */
+export const usesFeatures = (t: Template | undefined) => isDense(t) || t === "plugin";
 
 export const DEFAULT_LAYOUT: Record<NodeId, { x: number; y: number }> = {
   data: { x: 0, y: 0 }, fields: { x: 413, y: 0 }, split: { x: 826, y: 0 },
@@ -57,7 +62,14 @@ interface State {
   ready: boolean;
   error: string | null;
   system: SystemInfo | null;
+  pipelines: Pipeline[];
+  /** The pipeline as last saved. `config` holds the edits on screen. */
   pipeline: Pipeline | null;
+  /** Settings changed here and by someone else at the same time, to different values. */
+  conflict: { theirs: Pipeline; merged: Config; paths: string[] } | null;
+  past: Config[];
+  future: Config[];
+  changes: Changes | null;
   config: Config | null;
   layout: Record<string, { x: number; y: number }>;
   saveState: "saved" | "saving" | "unsaved" | "error";
@@ -81,6 +93,17 @@ interface State {
 
   init: () => Promise<void>;
   setConfig: (fn: (c: Config) => void) => void;
+  undo: () => void;
+  redo: () => void;
+  openPipeline: (id: string) => Promise<void>;
+  newPipeline: (name: string, copy: boolean) => Promise<void>;
+  deletePipeline: (id: string) => Promise<void>;
+  /** Show a pipeline document that the server just returned (restored, or changed by applying a run). */
+  adopt: (doc: Pipeline) => Promise<void>;
+  resolveConflict: (keep: "mine" | "theirs") => void;
+  /** Save pending edits now, before something that reads the saved pipeline. */
+  flush: () => Promise<void>;
+  refreshRuns: () => Promise<void>;
   setLayout: (id: string, pos: { x: number; y: number }) => void;
   resetLayout: () => void;
   select: (id: NodeId) => void;
@@ -107,24 +130,111 @@ let socket: WebSocket | null = null;
 let pollTimer: number | undefined;
 let toastTimer: number | undefined;
 let started = false;
-let tick = 0;
+let saving: Promise<void> | null = null;
+let polling = false;
+let lastEdit = 0;
+
+const LAST = "msmf.pipeline";
+const remember = (id: string) => { try { localStorage.setItem(LAST, id); } catch { /* private window */ } };
+const remembered = () => { try { return localStorage.getItem(LAST); } catch { return null; } };
 
 export const useStore = create<State>((set, get) => {
   const scheduleSave = () => {
     set({ saveState: "unsaved" });
     window.clearTimeout(saveTimer);
-    saveTimer = window.setTimeout(async () => {
-      const { pipeline, config, layout } = get();
-      if (!pipeline || !config) return;
+    saveTimer = window.setTimeout(() => void save(), 600);
+  };
+
+  const save = async (): Promise<void> => {
+    window.clearTimeout(saveTimer);
+    if (saving) { await saving; if (get().saveState === "saved") return; }
+    const { pipeline, config, layout, conflict } = get();
+    if (!pipeline || !config || conflict) return;
+    const work = (async () => {
       set({ saveState: "saving" });
       try {
-        const doc = await api.savePipeline(pipeline.id, config, movedOnly(layout));
-        set({ pipeline: doc, saveState: "saved" });
+        const doc = await api.savePipeline(pipeline.id, config, movedOnly(layout), pipeline.revision);
+        if (get().pipeline?.id !== doc.id) return;
+        set((s) => ({ pipeline: doc, pipelines: s.pipelines.map((p) => (p.id === doc.id ? doc : p)) }));
+        if (get().config === config && get().layout === layout) set({ saveState: "saved" });
+        else scheduleSave(); // edited while saving
       } catch (e) {
+        if (get().pipeline?.id !== pipeline.id) return;
+        if (e instanceof ApiError && e.status === 409 && e.current) return meet(e.current);
         set({ saveState: "error" });
         get().notify(`Could not save the pipeline: ${(e as Error).message}`, "error");
       }
-    }, 600);
+    })();
+    saving = work;
+    await work;
+    if (saving === work) saving = null;
+  };
+
+  /** Someone else saved this pipeline. Bring their change in, and keep the edits made here. */
+  const meet = (theirs: Pipeline) => {
+    const { pipeline, config } = get();
+    if (!pipeline || !config || pipeline.id !== theirs.id) return;
+    const who = theirs.updated_by === "agent" ? "An agent" : "Someone else";
+    const { merged, clashes } = merge3(pipeline.config, config, theirs.config);
+    if (clashes.length) return set({ conflict: { theirs, merged, paths: clashes }, saveState: "unsaved" });
+    const mineToo = !same(merged, theirs.config);
+    set({ pipeline: theirs, config: merged, past: [], future: [], dryrun: null, saveState: mineToo ? "unsaved" : "saved" });
+    get().notify(`${who} changed this pipeline. ${mineToo ? "Your edits were kept and merged with theirs." : "It is up to date."}`);
+    if (mineToo) scheduleSave();
+    scheduleEstimate();
+    void syncManifest();
+  };
+
+  const syncManifest = async () => {
+    const id = get().config?.dataset_id ?? null;
+    if (id === (get().manifest?.id ?? null)) return;
+    const m = id ? await api.dataset(id).catch(() => null) : null;
+    if ((get().config?.dataset_id ?? null) === id) set({ manifest: m });
+  };
+
+  /** The blocks and the drawer show runs of the open pipeline, so opening one brings up its own latest run, or none. */
+  const showLatestRun = async (tab?: DrawerTab) => {
+    const pid = get().pipeline?.id;
+    const latest = get().runs.find((r) => r.pipeline_id === pid);
+    if (latest) return get().openRun(latest.id, tab);
+    socket?.close();
+    window.clearInterval(pollTimer);
+    set({ activeRun: null, events: [], evaluation: null, exports: null });
+  };
+
+  const show = async (doc: Pipeline) => {
+    remember(doc.id);
+    set({ pipeline: doc, config: doc.config, layout: { ...DEFAULT_LAYOUT, ...doc.layout }, saveState: "saved", conflict: null, past: [], future: [],
+          estimate: null, estimateError: null, dryrun: null });
+    await syncManifest();
+    set({ selected: get().manifest ? "layers" : "data" });
+    scheduleEstimate();
+    await showLatestRun();
+  };
+
+  /** Notice what agents, other tabs and other MSMF processes did. */
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const now = await api.changes();
+      const was = get().changes;
+      set({ changes: now });
+      if (!was) return;
+      if (now.pipelines !== was.pipelines) {
+        const pipelines = await api.pipelines();
+        set({ pipelines });
+        const open = get().pipeline;
+        const mine = pipelines.find((p) => p.id === open?.id);
+        if (open && !mine) {
+          get().notify(`${open.name} was deleted. You can bring it back from the pipeline menu.`, "error");
+          await show(pipelines[0]);
+        } else if (open && mine && mine.revision > open.revision && !saving && !get().conflict) meet(mine);
+      }
+      if (now.datasets !== was.datasets) await get().refreshDatasets();
+      if (now.runs !== was.runs) await get().refreshRuns();
+      if (now.folders !== was.folders) set({ system: await api.system() });
+    } catch { /* server restarting */ } finally { polling = false; }
   };
 
   const scheduleEstimate = () => {
@@ -196,7 +306,7 @@ export const useStore = create<State>((set, get) => {
   };
 
   return {
-    ready: false, error: null, system: null, pipeline: null, config: null, layout: {}, saveState: "saved", selected: "layers",
+    ready: false, error: null, system: null, pipelines: [], conflict: null, past: [], future: [], changes: null, pipeline: null, config: null, layout: {}, saveState: "saved", selected: "layers",
     datasets: [], manifest: null, estimate: null, estimateError: null, dryrun: null, dryrunBusy: false,
     runs: [], activeRun: null, events: [], evaluation: null, drawerOpen: false, drawerTab: "training", reportSet: "test", toast: null,
     jobs: [], exports: null,
@@ -206,20 +316,21 @@ export const useStore = create<State>((set, get) => {
       started = true;
       try {
         const [system, pipelines, datasets, runs, jobs] = await Promise.all([api.system(), api.pipelines(), api.datasets(), api.runs(), api.jobs().catch(() => [])]);
-        const pipeline = pipelines[0];
+        const pipeline = pipelines.find((p) => p.id === remembered()) ?? pipelines[0];
         let manifest: Manifest | null = null;
         if (pipeline.config.dataset_id) manifest = await api.dataset(pipeline.config.dataset_id).catch(() => null);
-        set({ system, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, jobs, manifest, ready: true,
+        set({ system, pipelines, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, jobs, manifest, ready: true,
               selected: manifest ? "layers" : "data" });
         scheduleEstimate();
-        const latest = runs[0];
-        if (latest) await get().openRun(latest.id, latest.status === "running" || latest.status === "queued" ? "training" : "evaluation");
+        const latest = runs.find((r) => r.pipeline_id === pipeline.id);
+        await showLatestRun(latest?.status === "running" || latest?.status === "queued" ? "training" : "evaluation");
         if (latest && (latest.status === "running" || latest.status === "queued")) set({ drawerOpen: true });
         window.setInterval(async () => {
           try { set({ system: await api.system() }); } catch { /* server restarting */ }
-          // Agents start jobs over MCP too, so keep the list fresh while anything is working.
-          if (get().jobs.some((j) => j.status === "queued" || j.status === "running") || ++tick % 10 === 0) void get().refreshJobs();
+          void get().refreshJobs();
         }, 3000);
+        void poll();
+        window.setInterval(() => void poll(), 2000);
       } catch (e) {
         set({ error: e instanceof ApiError ? e.message : `Cannot reach the MSMF server. Start it with "msmf up". (${(e as Error).message})` });
       }
@@ -230,9 +341,84 @@ export const useStore = create<State>((set, get) => {
       if (!cfg) return;
       const next = structuredClone(cfg);
       fn(next);
-      set({ config: next, dryrun: null });
+      // Typing in one box is one step to undo, not one per key.
+      const quick = Date.now() - lastEdit < 700 && get().past.length > 0;
+      lastEdit = Date.now();
+      set((s) => ({ config: next, dryrun: null, past: quick ? s.past : [...s.past.slice(-49), cfg], future: [] }));
       scheduleSave();
       scheduleEstimate();
+    },
+
+    undo: () => {
+      const { past, config, future } = get();
+      if (!past.length || !config) return;
+      lastEdit = 0;
+      set({ config: past[past.length - 1], past: past.slice(0, -1), future: [config, ...future], dryrun: null });
+      scheduleSave(); scheduleEstimate(); void syncManifest();
+    },
+
+    redo: () => {
+      const { past, config, future } = get();
+      if (!future.length || !config) return;
+      lastEdit = 0;
+      set({ config: future[0], past: [...past, config], future: future.slice(1), dryrun: null });
+      scheduleSave(); scheduleEstimate(); void syncManifest();
+    },
+
+    flush: async () => { if (get().saveState !== "saved") await save(); },
+
+    openPipeline: async (id) => {
+      await get().flush();
+      if (get().conflict) return get().notify("First choose which version of this pipeline to keep.", "error");
+      await show(await api.pipeline(id));
+    },
+
+    newPipeline: async (name, copy) => {
+      await get().flush();
+      const doc = await api.createPipeline(name, copy ? get().config ?? undefined : undefined);
+      set((s) => ({ pipelines: [doc, ...s.pipelines] }));
+      await show(doc);
+    },
+
+    deletePipeline: async (id) => {
+      if (get().pipeline?.id === id) window.clearTimeout(saveTimer);
+      await api.deletePipeline(id);
+      const pipelines = await api.pipelines();
+      set({ pipelines });
+      if (get().pipeline?.id === id) await show(pipelines[0]);
+    },
+
+    adopt: async (doc) => {
+      set({ pipelines: await api.pipelines() });
+      await show(doc);
+    },
+
+    resolveConflict: (keep) => {
+      const c = get().conflict;
+      if (!c) return;
+      if (keep === "theirs") {
+        set({ conflict: null, pipeline: c.theirs, config: c.theirs.config, past: [], future: [], saveState: "saved" });
+      } else {
+        set({ conflict: null, pipeline: c.theirs, config: c.merged, past: [], future: [], saveState: "unsaved" });
+        scheduleSave();
+      }
+      scheduleEstimate();
+      void syncManifest();
+    },
+
+    refreshRuns: async () => {
+      const known = new Set(get().runs.map((r) => r.id));
+      const runs = await api.runs();
+      set({ runs });
+      // A run an agent or another tab started here is followed live, unless you are reading a report or watching a run.
+      const fresh = runs.find((r) => !known.has(r.id) && r.pipeline_id === get().pipeline?.id && !FINAL.includes(r.status));
+      const at = get();
+      if (fresh && (!at.activeRun || (FINAL.includes(at.activeRun.status) && (!at.drawerOpen || at.drawerTab === "training")))) return at.openRun(fresh.id, "training");
+      const open = get().activeRun;
+      const now = open && runs.find((r) => r.id === open.id);
+      if (open && !now) { socket?.close(); set({ activeRun: null, events: [], evaluation: null, exports: null }); }
+      else if (open && now && FINAL.includes(open.status) && !FINAL.includes(now.status)) await get().openRun(open.id); // resumed by an agent
+      else if (open && now) set({ activeRun: { ...open, notes: now.notes, starred: now.starred } });
     },
 
     setLayout: (id, pos) => {
@@ -281,6 +467,7 @@ export const useStore = create<State>((set, get) => {
     },
 
     startRun: async () => {
+      await get().flush();
       const { config, pipeline } = get();
       if (!config) return;
       try {
@@ -326,7 +513,7 @@ export const useStore = create<State>((set, get) => {
       c.model.template = t;
       if (t === "mlp" && !c.model.hidden.length) c.model.hidden = [{ units: 256, activation: "gelu", dropout: 0.1 }];
       // Pretrained families need very different learning rates, so switching family resets the trainer to that family's defaults.
-      if (!(isDense(was) && isDense(t))) Object.assign(c.train, TEMPLATE_TRAIN[t]);
+      if (!(usesFeatures(was) && usesFeatures(t))) Object.assign(c.train, TEMPLATE_TRAIN[t]);
     }),
 
     refreshJobs: async () => {

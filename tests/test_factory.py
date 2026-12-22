@@ -23,6 +23,7 @@ from msmf.config import load_settings
 from msmf.data import synthetic
 from msmf.data.datasets import dataset_card
 from msmf.eval.quality import compare_predictions, evaluate_gates, fit_temperature, softmax
+from msmf.mcp_service import check_exposure, create_mcp_app
 from msmf.service import Factory, deep_merge
 
 WORDS = {"billing": "invoice refund charge payment card", "tech": "error crash login bug install", "sales": "price quote demo plan upgrade"}
@@ -196,7 +197,7 @@ def test_drafts_and_checks_find_leaks_and_conflicts(factory):
     texts = " ".join(c["text"] for c in report["checks"])
     assert "more than one label" in texts
     assert "same input as a training row" in texts  # test repeats a training input
-    assert report["verdict"] == "warn"
+    assert report["verdict"] == "block"  # a leaked test row makes the score meaningless
     m = factory.get_dataset(res["id"])
     assert m["license"] == "CC0-1.0" and m["synthetic"]
 
@@ -342,6 +343,54 @@ def test_mcp_token_is_enforced(factory, monkeypatch):
         r = c.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}, headers=headers)
         assert r.status_code == 200
 
+
+
+def test_mcp_only_server_serves_tools_and_nothing_else(factory, monkeypatch):
+    monkeypatch.setenv("MSMF_MCP_TOKEN", "old-token, new-token")
+    monkeypatch.setenv("MSMF_MCP_TENANT_ID", "Orion")
+    app = create_mcp_app(factory.settings, factory)
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}
+    base = {"Accept": "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18"}
+    with TestClient(app) as c:
+        health = c.get("/health")
+        assert health.status_code == 200 and health.json()["service"] == "msmf"
+        assert c.post("/mcp", json=body, headers=base).status_code == 401
+        assert c.post("/mcp", json=body, headers={**base, "Authorization": "Bearer wrong"}).status_code == 401
+        for token in ("old-token", "new-token"):  # both accepted while a token is rotated
+            r = c.post("/mcp", json=body, headers={**base, "Authorization": f"Bearer {token}", "x-tenant-id": "Orion"})
+            assert r.status_code == 200, r.text
+        names = [t["name"] for t in r.json()["result"]["tools"]] if r.headers["content-type"].startswith("application/json") else \
+            [t["name"] for t in json.loads(next(l[5:] for l in r.text.splitlines() if l.startswith("data:")))["result"]["tools"]]
+        assert len(names) >= 30 and all(n.startswith("msmf_") for n in names)
+        auth = {**base, "Authorization": "Bearer new-token"}
+        assert c.post("/mcp", json=body, headers={**auth, "x-tenant-id": "Andromeda"}).status_code == 403
+        assert c.post("/mcp", json=body, headers={**auth, "Host": "evil.example"}).status_code == 421
+        # No web app and no REST API: only the tools are served.
+        assert c.get("/api/system", headers=auth).status_code == 404
+        assert c.get("/", headers=auth).status_code == 404
+
+
+def test_mcp_only_server_needs_a_token_beyond_this_computer(monkeypatch):
+    monkeypatch.delenv("MSMF_MCP_TOKEN", raising=False)
+    check_exposure("127.0.0.1")
+    with pytest.raises(SystemExit, match="MSMF_MCP_TOKEN"):
+        check_exposure("0.0.0.0")
+    monkeypatch.setenv("MSMF_MCP_TOKEN", "s3cret")
+    check_exposure("0.0.0.0")
+
+
+def test_the_msmf_folder_carries_its_own_requirements():
+    # Agent platforms (BOTIS) copy only the msmf folder, so what it needs to install must live inside it.
+    import tomllib
+
+    folder = Path(__file__).resolve().parents[1] / "msmf"
+    project = tomllib.loads((folder.parent / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["tool"]["setuptools"]["dynamic"]["dependencies"]["file"] == ["msmf/requirements.txt"]
+    reqs = [l.strip() for l in (folder / "requirements.txt").read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+    assert any(r.startswith("mcp") for r in reqs) and any(r.startswith("uvicorn") for r in reqs)
+    torch = (folder / "requirements-torch.txt").read_text(encoding="utf-8")
+    assert "--index-url https://download.pytorch.org/whl/" in torch and "torch==" in torch
+    assert (folder / "__main__.py").exists()
 
 # ============================================================================================ training end to end
 @pytest.mark.slow

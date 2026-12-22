@@ -84,3 +84,30 @@ export function Tag({ kind, children }: { kind: "ok" | "warn" | "bad" | "muted" 
 export function KV({ k, v }: { k: ReactNode; v: ReactNode }) {
   return <div className="kv"><span>{k}</span><b>{v}</b></div>;
 }
+
+/** A button for something that cannot be undone: the first click asks, the second one does it. */
+export function DeleteButton({ onConfirm, label = "Delete", ask = "Really delete?", title, disabled }: {
+  onConfirm: () => void; label?: string; ask?: string; title?: string; disabled?: boolean;
+}) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [armed]);
+  return (
+    <button type="button" className={`btn sm ${armed ? "danger" : "ghost"}`} title={title} disabled={disabled}
+      onClick={(e) => { e.stopPropagation(); if (armed) onConfirm(); setArmed(!armed); }}>{armed ? ask : label}</button>
+  );
+}
+
+export function Pager({ offset, limit, total, onChange }: { offset: number; limit: number; total: number; onChange: (offset: number) => void }) {
+  if (total <= limit && offset === 0) return <span className="muted">{total.toLocaleString("en-US")} rows</span>;
+  return (
+    <span className="pager">
+      <button type="button" className="btn sm" disabled={offset === 0} onClick={() => onChange(Math.max(0, offset - limit))}>Previous</button>
+      <span className="muted">{(offset + 1).toLocaleString("en-US")} to {Math.min(offset + limit, total).toLocaleString("en-US")} of {total.toLocaleString("en-US")}</span>
+      <button type="button" className="btn sm" disabled={offset + limit >= total} onClick={() => onChange(offset + limit)}>Next</button>
+    </span>
+  );
+}

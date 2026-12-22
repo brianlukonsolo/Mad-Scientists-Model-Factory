@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { api, fmt, type Manifest } from "../api";
 import { useStore } from "../store";
-import { Seg, Tag } from "../ui/controls";
+import { DeleteButton, Seg, Tag } from "../ui/controls";
+import { About, NO_ABOUT } from "./About";
 import { DownloadPanel, GeneratePanel } from "./DataSources";
+import { WriteRows } from "./WriteRows";
 
 type Listing = Awaited<ReturnType<typeof api.browse>>;
 
@@ -42,13 +44,17 @@ function Browser({ start, onPick, onClose }: { start: string; onPick: (p: string
 
 function DatasetCard({ m }: { m: Manifest }) {
   const [showSkipped, setShowSkipped] = useState(false);
+  const target = useStore((s) => s.config?.fields.target);
+  const setDrawer = useStore((s) => s.setDrawer);
   return (
     <div className="card">
       <div className="card-hd"><b>{m.name}</b><span className="tagrow">{m.synthetic && <Tag kind="later">Synthetic</Tag>}<Tag kind="ok">Version {m.version}</Tag></span></div>
       {m.source.path && <p className="path" title={m.source.path}>{m.source.path}</p>}
       {m.source.ref && <p className="path" title={m.source.ref}>{m.source.kind}: {m.source.ref}</p>}
       {m.license && <div className="kv"><span>Licence</span><b>{m.license}</b></div>}
-      <a className="linkbtn" href={`/api/datasets/${m.id}/card`} target="_blank" rel="noreferrer">Open the dataset card</a>
+      {m.description && <p className="field-hint">{m.description}</p>}
+      <div className="tagrow"><button className="btn sm" onClick={() => setDrawer(true, "data")}>See and correct rows</button>
+        <a className="linkbtn" href={api.datasetCardUrl(m.id, target)} target="_blank" rel="noreferrer">Dataset card</a></div>
       <table className="mini">
         <thead><tr><th>File</th><th>Used as</th><th className="r">Rows</th></tr></thead>
         <tbody>
@@ -81,12 +87,17 @@ export function DataInspector() {
   const [roots, setRoots] = useState<string[] | null>(null);
   const [rootsText, setRootsText] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
-  const [mode, setMode] = useState<"link" | "generate" | "download">("link");
+  const [mode, setMode] = useState<"link" | "write" | "generate" | "download">("link");
+  const [about, setAbout] = useState(NO_ABOUT);
+  const refreshDatasets = useStore((s) => s.refreshDatasets);
+  const remove = async (id: string) => {
+    try { await api.deleteDataset(id); await refreshDatasets(); notify(`Deleted ${id}. The original files were not touched.`); } catch (e) { notify((e as Error).message, "error"); }
+  };
 
   const link = async (p: string) => {
     setBusy("Reading and profiling the files…");
     try {
-      const m = await api.link(p);
+      const m = await api.link(p, about);
       useDataset(m);
       notify(`Linked ${m.name}, version ${m.version}: ${fmt(m.rows)} rows.`);
       setPath("");
@@ -101,7 +112,7 @@ export function DataInspector() {
     if (!files.length) return;
     setBusy(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
     try {
-      const m = await api.upload(files);
+      const m = await api.upload(files, about);
       useDataset(m);
       notify(`Uploaded ${m.name}: ${fmt(m.rows)} rows.`);
     } catch (e) {
@@ -119,11 +130,13 @@ export function DataInspector() {
 
       <div className="field">
         <Seg label="Where the data comes from" value={mode} onChange={setMode}
-          options={[{ value: "link", label: "My files" }, { value: "generate", label: "Generate" }, { value: "download", label: "Download" }]} />
+          options={[{ value: "link", label: "My files" }, { value: "write", label: "Write" }, { value: "generate", label: "Generate" }, { value: "download", label: "Download" }]} />
       </div>
+      {mode === "write" && <WriteRows />}
       {mode === "generate" && <GeneratePanel />}
       {mode === "download" && <DownloadPanel />}
       {mode === "link" && <>
+      <About value={about} onChange={setAbout} />
 
       <div className="field">
         <div className="field-label">Link a folder or file</div>
@@ -155,10 +168,11 @@ export function DataInspector() {
           <div className="field-label">Datasets in this workspace</div>
           <ul className="dslist">
             {others.map((d) => (
-              <li key={d.id}>
-                <button onClick={() => void api.dataset(d.id).then(useDataset)}>
+              <li key={d.id} className="inline">
+                <button className="grow" onClick={() => void api.dataset(d.id).then(useDataset)}>
                   <b>{d.name}</b><span>Version {d.version}, {fmt(d.rows)} rows</span>
                 </button>
+                <DeleteButton onConfirm={() => void remove(d.id)} title="Deletes MSMF's copy, not your files" />
               </li>
             ))}
           </ul>

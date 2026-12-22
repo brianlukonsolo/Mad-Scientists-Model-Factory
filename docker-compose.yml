@@ -2,6 +2,7 @@
 #   docker compose up -d --build           start the app on http://127.0.0.1:8740 (MCP at /mcp)
 #   docker compose run --rm msmf pytest    run the tests
 #   docker compose --profile dev up        also start the front-end dev server on http://127.0.0.1:5173
+#   docker compose -f docker-compose.yml -f docker-compose.botis.yml up -d   open the canvas on the workspace BOTIS agents use
 
 name: msmf
 
@@ -19,6 +20,8 @@ services:
       MSMF_LLM_MODEL: ${MSMF_LLM_MODEL:-qwen3:8b}
       MSMF_MCP_TOKEN: ${MSMF_MCP_TOKEN:-}         # optional bearer token for /mcp
       MSMF_DOWNLOAD_MAX_GB: ${MSMF_DOWNLOAD_MAX_GB:-5}
+      MSMF_PLUGINS: ${MSMF_PLUGINS:-on}           # custom models written in Python; off disables them for everyone
+      MSMF_RESTRICT_AGENTS: ${MSMF_RESTRICT_AGENTS:-off}   # on: agents ask before opening a folder and cannot change plugin code
       HF_TOKEN: ${HF_TOKEN:-}                     # only for gated Hugging Face datasets
       KAGGLE_USERNAME: ${KAGGLE_USERNAME:-}
       KAGGLE_KEY: ${KAGGLE_KEY:-}
@@ -28,6 +31,7 @@ services:
       - workspace:/workspace                      # datasets cache, pipelines, runs, checkpoints
       - models:/models                            # downloaded pretrained models (Hugging Face, torchvision)
       - ${MSMF_DATA_DIR:-./data}:/data:ro         # your data, read only
+      - ./plugins:/plugins:ro                     # custom models you keep here; ones saved in the app live in the workspace
     deploy:
       resources:
         reservations:

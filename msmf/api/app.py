@@ -18,10 +18,10 @@ from starlette.routing import Route
 
 from .. import APP_NAME, __version__
 from ..config import Settings
-from ..data.datasets import resolve_allowed
-from ..data.io import is_supported
 from ..service import Factory
+from ..store import ACTOR
 from ..train.queue import FINAL
+from ..workbench import PipelineConflict
 
 WEB_DIST = Path(os.environ.get("MSMF_WEB_DIST", Path(__file__).resolve().parents[2] / "web" / "dist"))
 
@@ -38,10 +38,84 @@ class ChecksBody(BaseModel):
     split: dict = {}
 
 
+class RowsBody(BaseModel):
+    split: str
+    rows: list[dict]
+    replace: bool = False
+
+
+class FinalizeBody(BaseModel):
+    name: str | None = None
+    description: str = ""
+    license: str | None = None
+    synthetic: bool = False
+
+
+class CorrectBody(BaseModel):
+    changes: list[dict]
+    target: str | None = None
+    name: str | None = None
+    description: str = ""
+
+
+class DecideBody(BaseModel):
+    approve: bool
+
+
+class RestoreBody(BaseModel):
+    revision: int | None = None
+
+
+class ApplyBody(BaseModel):
+    pipeline_id: str | None = None
+    name: str | None = None
+
+
+class ResumeBody(BaseModel):
+    epochs: int | None = None
+
+
+class NotesBody(BaseModel):
+    notes: str | None = None
+    starred: bool | None = None
+
+
+class RepeatBody(BaseModel):
+    seeds: int = 3
+    folds: int = 0
+
+
+class BatchBody(BaseModel):
+    dataset_id: str | None = None
+    split: str | None = None
+    path: str | None = None
+    format: str = "csv"
+    threshold: float | None = None
+
+
+class ReleaseBody(BaseModel):
+    run_id: int
+    stage: str = "candidate"
+    notes: str = ""
+    force: bool = False
+
+
+class RollbackBody(BaseModel):
+    notes: str = ""
+
+
+class BackupBody(BaseModel):
+    datasets: list[str] | None = None
+    pipelines: list[str] | None = None
+    runs: list[int] | None = None
+
+
 class PipelineBody(BaseModel):
     name: str | None = None
     config: dict | None = None
     layout: dict | None = None
+    revision: int | None = None  # the revision this edit started from
+    note: str = ""
 
 
 class RunBody(BaseModel):
@@ -51,6 +125,14 @@ class RunBody(BaseModel):
 
 class SettingsBody(BaseModel):
     allowed_roots: list[str]
+
+
+class AgentsBody(BaseModel):
+    restricted: bool
+
+
+class PluginBody(BaseModel):
+    code: str
 
 
 class GenerateBody(BaseModel):
@@ -77,6 +159,7 @@ class DownloadBody(BaseModel):
 class PredictBody(BaseModel):
     inputs: list[Any]
     top_k: int = 3
+    threshold: float | None = None
 
 
 class ExportBody(BaseModel):
@@ -98,6 +181,18 @@ class SweepBody(BaseModel):
     max_minutes_per_trial: float | None = None
 
 
+class ActorTag:
+    """Everything that reaches the REST API is a person at the canvas; /mcp tags its own calls as an agent."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            ACTOR.set("person")
+        await self.app(scope, receive, send)
+
+
 class BearerGuard:
     """Optional bearer token for /mcp (MSMF_MCP_TOKEN). The web app itself is bound to 127.0.0.1."""
 
@@ -116,17 +211,11 @@ class BearerGuard:
 
 
 def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
-    from mcp.server.transport_security import TransportSecuritySettings
-
-    from ..mcp_server import build_mcp, mcp_token
+    from ..mcp_server import build_mcp, mcp_token, transport_security
 
     f = factory or Factory(settings)
     mcp = build_mcp(f)
-    hosts = [h.strip() for h in os.environ.get("MSMF_MCP_ALLOWED_HOSTS", "localhost:*,127.0.0.1:*,host.docker.internal:*,msmf:*,[::1]:*").split(",")
-             if h.strip()]
-    security = TransportSecuritySettings(enable_dns_rebinding_protection=hosts != ["*"], allowed_hosts=hosts,
-                                         allowed_origins=["http://localhost:*", "http://127.0.0.1:*"])
-    mcp_app = mcp.streamable_http_app(stateless_http=True, transport_security=security, host="0.0.0.0")
+    mcp_app = mcp.streamable_http_app(stateless_http=True, transport_security=transport_security(), host="0.0.0.0")
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -138,6 +227,12 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
     app.state.factory = f
     app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:5173", "http://localhost:5173"],
                        allow_methods=["*"], allow_headers=["*"])
+
+    app.add_middleware(ActorTag)
+
+    @app.exception_handler(PipelineConflict)
+    async def conflict(_, exc: PipelineConflict):
+        return JSONResponse({"detail": str(exc), "current": exc.current}, status_code=409)
 
     @app.exception_handler(ValueError)
     async def value_error(_, exc: ValueError):
@@ -157,43 +252,91 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
     def system():
         return f.status()
 
+    @app.get("/api/changes")
+    def changes():
+        return f.changes()
+
+    @app.get("/api/activity")
+    def activity(limit: int = 50, by: str | None = None, kind: str | None = None, id: str | None = None):
+        return f.activity(limit, by, kind, id)
+
     @app.get("/api/settings")
     def get_settings():
+        settings.refresh()
         return {"workspace": str(settings.workspace), "allowed_roots": settings.allowed_roots}
 
     @app.put("/api/settings")
     def put_settings(body: SettingsBody):
         return f.set_allowed_roots(body.allowed_roots)
 
+    @app.put("/api/settings/agents")
+    def restrict_agents(body: AgentsBody):
+        return f.restrict_agents(body.restricted)
+
+    @app.get("/api/plugins/{name}")
+    def get_plugin(name: str):
+        return f.get_plugin(name)
+
+    @app.put("/api/plugins/{name}")
+    def save_plugin(name: str, body: PluginBody):
+        return f.save_plugin(name, body.code)
+
+    @app.delete("/api/plugins/{name}")
+    def delete_plugin(name: str):
+        return f.delete_plugin(name)
+
+    @app.get("/api/folders")
+    def folder_requests(status: str | None = None):
+        return f.folder_requests(status)
+
+    @app.post("/api/folders/{request_id}")
+    def decide_folder(request_id: int, body: DecideBody):
+        return f.decide_folder(request_id, body.approve)
+
+    @app.get("/api/backups")
+    def backups():
+        return f.list_backups()
+
+    @app.post("/api/backups")
+    def backup(body: BackupBody):
+        return f.backup_workspace(body.datasets, body.pipelines, body.runs)
+
+    @app.post("/api/backups/upload")
+    def upload_backup(file: UploadFile = File(...)):
+        return f.upload_backup(file.filename or "backup.zip", file.file)
+
+    @app.get("/api/backups/{name}")
+    def backup_file(name: str):
+        p = f.backup_file(name)
+        return FileResponse(p, filename=p.name)
+
+    @app.post("/api/backups/{name}/restore")
+    def restore_backup(name: str):
+        return f.restore_backup(name)
+
+    @app.delete("/api/backups/{name}")
+    def delete_backup(name: str):
+        return f.delete("backup", name)
+
     @app.get("/api/guide", response_class=PlainTextResponse)
     def guide(topic: str | None = None):
         return f.guide(topic)
 
+    @app.get("/api/course")
+    def course():
+        return f.course()
+
+    @app.get("/api/course/{lesson}")
+    def course_lesson(lesson: str):
+        return f.course(lesson)
+
+    @app.post("/api/course/practice")
+    def practice():
+        return f.start_practice()
+
     @app.get("/api/fs/browse")
     def browse(path: str | None = None):
-        if not path:
-            return {"path": None, "parent": None, "entries": [{"name": r, "path": r, "kind": "folder"} for r in settings.allowed_roots]}
-        p = resolve_allowed(path, settings)
-        if p.is_file():
-            p = p.parent
-        entries = []
-        try:
-            for c in sorted(p.iterdir(), key=lambda c: (not c.is_dir(), c.name.lower())):
-                if c.name.startswith("."):
-                    continue
-                if c.is_dir():
-                    entries.append({"name": c.name, "path": str(c), "kind": "folder"})
-                elif is_supported(c):
-                    entries.append({"name": c.name, "path": str(c), "kind": "file", "bytes": c.stat().st_size})
-        except PermissionError:
-            raise HTTPException(403, f"No permission to read {p}.")
-        parent = None
-        try:
-            resolve_allowed(str(p.parent), settings)
-            parent = str(p.parent) if p.parent != p else None
-        except ValueError:
-            pass
-        return {"path": str(p), "parent": parent, "entries": entries[:500], "data_files": sum(1 for e in entries if e["kind"] == "file")}
+        return f.browse(path)
 
     # ---------- datasets ----------
     @app.get("/api/datasets")
@@ -202,11 +345,28 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
 
     @app.post("/api/datasets/link")
     def link_dataset(body: LinkBody):
-        return f.datasets.link(body.path, body.name, body.description, body.license)
+        return f.datasets.get(f.link_dataset(body.path, body.name, body.description, body.license)["id"])
 
     @app.post("/api/datasets/upload")
-    def upload_dataset(files: list[UploadFile] = File(...), name: str | None = Form(None)):
-        return f.datasets.upload(((x.filename or "upload.csv", x.file) for x in files), name)
+    def upload_dataset(files: list[UploadFile] = File(...), name: str | None = Form(None), description: str = Form(""),
+                       license: str | None = Form(None)):
+        return f.upload_dataset(((x.filename or "upload.csv", x.file) for x in files), name, description, license)
+
+    @app.get("/api/drafts")
+    def drafts():
+        return f.list_drafts()
+
+    @app.post("/api/drafts/{draft}")
+    def write_rows(draft: str, body: RowsBody):
+        return f.write_rows(draft, body.split, body.rows, body.replace)
+
+    @app.post("/api/drafts/{draft}/finalize")
+    def finalize(draft: str, body: FinalizeBody):
+        return f.datasets.get(f.finalize_dataset(draft, body.name, body.description, body.license, body.synthetic)["id"])
+
+    @app.delete("/api/drafts/{draft}")
+    def delete_draft(draft: str):
+        return f.delete("draft", draft)
 
     @app.post("/api/datasets/generate")
     def generate(body: GenerateBody):
@@ -230,20 +390,25 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
         return f.delete_dataset(dataset_id)
 
     @app.get("/api/datasets/{dataset_id}/preview")
-    def preview(dataset_id: str, split: str | None = None):
-        return f.datasets.preview(dataset_id, split)
+    def preview(dataset_id: str, split: str | None = None, offset: int = 0, limit: int = 50):
+        return f.preview_rows(dataset_id, split, offset, limit)
+
+    @app.post("/api/datasets/{dataset_id}/correct")
+    def correct(dataset_id: str, body: CorrectBody):
+        return f.correct_dataset(dataset_id, body.changes, body.target, body.name, body.description)
 
     @app.get("/api/datasets/{dataset_id}/card", response_class=PlainTextResponse)
     def ds_card(dataset_id: str, target: str | None = None):
         return f.dataset_card(dataset_id, target)
 
     @app.get("/api/datasets/{dataset_id}/target")
-    def target(dataset_id: str, column: str):
-        return f.target_profile(dataset_id, column)
+    def target(dataset_id: str, column: str, task: str = "auto"):
+        return f.target_profile(dataset_id, column, task)
 
     @app.post("/api/datasets/{dataset_id}/checks")
     def checks(dataset_id: str, body: ChecksBody):
-        return f.datasets.checks(dataset_id, body.fields, body.split)
+        x = body.fields
+        return f.check_dataset(dataset_id, x.get("inputs"), x.get("target"), body.split, x.get("group"), x.get("task") or "auto")["checks"]
 
     # ---------- pipelines ----------
     @app.get("/api/pipelines")
@@ -267,8 +432,20 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
 
     @app.put("/api/pipelines/{pid}")
     def save_pipeline(pid: str, body: PipelineBody):
-        return f.update_pipeline(pid, config=body.config if body.config is not None else f.get_pipeline(pid)["config"],
-                                 layout=body.layout)
+        return f.update_pipeline(pid, config=body.config, name=body.name, layout=body.layout, revision=body.revision,
+                                 autosave=not body.note, note=body.note)
+
+    @app.get("/api/pipelines/{pid}/history")
+    def pipeline_history(pid: str, limit: int = 30):
+        return f.pipeline_history(pid, limit)
+
+    @app.post("/api/pipelines/{pid}/restore")
+    def restore_pipeline(pid: str, body: RestoreBody):
+        return f.restore_pipeline(pid, body.revision)
+
+    @app.get("/api/deleted-pipelines")
+    def deleted_pipelines():
+        return f.deleted_pipelines()
 
     @app.delete("/api/pipelines/{pid}")
     def delete_pipeline(pid: str):
@@ -317,6 +494,36 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
         f.stop_run(run_id)
         return f.get_run_full(run_id)
 
+    @app.post("/api/runs/{run_id}/resume")
+    def resume_run(run_id: int, body: ResumeBody):
+        f.resume_run(run_id, body.epochs)
+        return f.get_run_full(run_id)
+
+    @app.post("/api/runs/{run_id}/apply")
+    def apply_run(run_id: int, body: ApplyBody):
+        return f.apply_run(run_id, body.pipeline_id, body.name)
+
+    @app.put("/api/runs/{run_id}/notes")
+    def annotate_run(run_id: int, body: NotesBody):
+        return f.annotate_run(run_id, body.notes, body.starred)
+
+    @app.get("/api/logs/{kind}/{id}")
+    def get_log(kind: str, id: str, lines: int = 200, contains: str | None = None):
+        return f.get_log(kind, id, lines, contains)
+
+    @app.get("/api/runs/{run_id}/list")
+    def run_files(run_id: int):
+        return f.run_files(run_id)
+
+    @app.get("/api/runs/{run_id}/download/{name:path}")
+    def run_file(run_id: int, name: str):
+        p = f.run_file(run_id, name)
+        return FileResponse(p, filename=p.name)
+
+    @app.post("/api/runs/{run_id}/predict-dataset")
+    def predict_dataset(run_id: int, body: BatchBody):
+        return f.predict_dataset(run_id, body.dataset_id, body.split, body.path, body.format, body.threshold)
+
     @app.get("/api/runs/{run_id}/events")
     def events(run_id: int, since: int = 0):
         r = f.get_run_full(run_id)
@@ -329,8 +536,10 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
 
     @app.get("/api/runs/{run_id}/errors")
     def run_errors(run_id: int, set: str = "test", true_label: str | None = None, pred_label: str | None = None, only_wrong: bool = True,
-                   contains: str | None = None, offset: int = 0, limit: int = 50):
-        return f.get_errors(run_id, set, true_label, pred_label, only_wrong, None, None, contains, None, "confidence", offset, limit)
+                   min_confidence: float | None = None, max_confidence: float | None = None, contains: str | None = None,
+                   slice: str | None = None, offset: int = 0, limit: int = 50):
+        return f.get_errors(run_id, set, true_label, pred_label, only_wrong, min_confidence, max_confidence, contains, slice,
+                            "confidence", offset, limit)
 
     @app.get("/api/compare")
     def compare(a: int, b: int, set: str = "test"):
@@ -338,7 +547,7 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
 
     @app.post("/api/runs/{run_id}/predict")
     def predict(run_id: int, body: PredictBody):
-        return f.predict(run_id, body.inputs, body.top_k)
+        return f.predict(run_id, body.inputs, body.top_k, body.threshold)
 
     @app.post("/api/runs/{run_id}/export")
     def export(run_id: int, body: ExportBody):
@@ -368,6 +577,27 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
     @app.post("/api/pipelines/{pid}/sweep")
     def sweep(pid: str, body: SweepBody):
         return f.start_sweep(pid, body.trials, body.space, body.max_minutes_per_trial)
+
+    @app.get("/api/pipelines/{pid}/sweep-space")
+    def sweep_space(pid: str):
+        return f.sweep_space(pid)
+
+    @app.post("/api/pipelines/{pid}/repeat")
+    def repeat(pid: str, body: RepeatBody):
+        return f.repeat_training(pid, body.seeds, body.folds)
+
+    # ---------- releases ----------
+    @app.get("/api/releases")
+    def releases(model: str | None = None):
+        return f.list_releases(model)
+
+    @app.post("/api/releases/{model}")
+    def release(model: str, body: ReleaseBody):
+        return f.release_model(model, body.run_id, body.stage, body.notes, body.force)
+
+    @app.post("/api/releases/{model}/rollback")
+    def rollback(model: str, body: RollbackBody):
+        return f.rollback_model(model, body.notes)
 
     # ---------- jobs ----------
     @app.get("/api/jobs")

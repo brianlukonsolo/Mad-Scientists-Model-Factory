@@ -100,6 +100,43 @@ def classification_report(y: np.ndarray, probs: np.ndarray, labels: list[str], s
     return out
 
 
+def multilabel_report(y: np.ndarray, probs: np.ndarray, labels: list[str], slices: np.ndarray | None, texts: list[str] | None,
+                      threshold: float = 0.5, seed: int = 0) -> dict:
+    """Scores for rows that can carry several labels. y and probs are [rows, labels]."""
+    y = y.astype(bool)
+    pred = probs >= threshold
+    exact = (pred == y).all(1)
+    sure = np.maximum(probs, 1 - probs).min(1) if len(y) else np.zeros(0)  # the least certain label decides
+    n, k = y.shape
+
+    def f1s(idx) -> tuple[float, float]:
+        tp, fp, fn = (pred[idx] & y[idx]).sum(0), (pred[idx] & ~y[idx]).sum(0), (~pred[idx] & y[idx]).sum(0)
+        per = 2 * tp / np.maximum(2 * tp + fp + fn, 1)
+        return float(2 * tp.sum() / max(2 * tp.sum() + fp.sum() + fn.sum(), 1)), float(per.mean())
+
+    micro, macro = f1s(slice(None))
+    rng = np.random.default_rng(seed)
+    boots = np.array([(exact[i].mean(), *f1s(i)) for i in (rng.integers(0, n, n) for _ in range(BOOTSTRAP))])
+    p, r, f, s = precision_recall_fscore_support(y, pred, average=None, zero_division=0)
+    out = {"task": "multilabel", "n": int(n), "labels": labels, "threshold": threshold, "accuracy": float(exact.mean()), "correct": int(exact.sum()),
+           "accuracy_ci": _ci(boots[:, 0]), "micro_f1": micro, "micro_f1_ci": _ci(boots[:, 1]), "macro_f1": macro, "macro_f1_ci": _ci(boots[:, 2]),
+           "hamming_accuracy": float((pred == y).mean()), "labels_per_row": float(y.sum(1).mean()),
+           "per_class": [{"label": labels[i], "precision": float(p[i]), "recall": float(r[i]), "f1": float(f[i]), "support": int(s[i])}
+                         for i in range(k)]}
+    names = lambda row: ", ".join(labels[j] for j in np.where(row)[0]) or "(none)"
+    if slices is not None:
+        out["slices"] = []
+        for v in sorted(set(slices.tolist())):
+            m = slices == v
+            out["slices"].append({"name": str(v), "n": int(m.sum()), "correct": int(exact[m].sum()), "accuracy": float(exact[m].mean()),
+                                  "macro_f1": f1s(m)[1]})
+    wrong = np.where(~exact)[0]
+    wrong = wrong[np.argsort(-sure[wrong])][:30]
+    out["mistakes"] = [{"index": int(i), "text": texts[i][:400] if texts else None, "true": names(y[i]), "pred": names(pred[i]),
+                        "confidence": float(sure[i]), "slice": str(slices[i]) if slices is not None else None} for i in wrong]
+    return out
+
+
 def regression_report(y: np.ndarray, pred: np.ndarray, slices: np.ndarray | None, texts: list[str] | None, seed: int = 0) -> dict:
     n = len(y)
     err = pred - y

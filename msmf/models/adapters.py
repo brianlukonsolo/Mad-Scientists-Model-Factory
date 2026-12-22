@@ -31,7 +31,7 @@ IMAGENET_MEAN, IMAGENET_STD = [0.485, 0.456, 0.406], [0.229, 0.224, 0.225]
 
 
 def family(template: str) -> str:
-    return {"linear": "vector", "mlp": "vector"}.get(template, template)
+    return {"linear": "vector", "mlp": "vector", "plugin": "vector"}.get(template, template)
 
 
 def text_of(df: pd.DataFrame, cols: list[str]) -> list[str]:
@@ -88,6 +88,7 @@ class Adapter:
 # ---------------------------------------------------------------------------------------------- vector (linear, mlp)
 class VectorAdapter(Adapter):
     family = "vector"
+    plugin_file: Path | None = None  # the run's own copy of its plugin
 
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -115,10 +116,12 @@ class VectorAdapter(Adapter):
         return self.feat.dim
 
     def build(self, out_dim):
-        return build_mlp(self.spec, self.feat.dim, out_dim)
+        return build_mlp(self.spec, self.feat.dim, out_dim, self.plugin_file)
 
     def layers(self, out_dim, net=None):
         rows = mlp_layer_table(self.spec, self.feat.dim, out_dim)
+        if self.spec.template == "plugin":
+            rows[1].update(name=f"Plugin {self.spec.plugin}", params=sum(p.numel() for p in net.parameters()) if net is not None else 0)
         if self.fspec.kind == "embeddings":
             rows[0]["name"] = f"Input ({self.fspec.encoder.split('/')[-1]} embeddings)"
         return rows
@@ -130,6 +133,10 @@ class VectorAdapter(Adapter):
     def load(cls, run_dir: Path, meta: dict, device: str):
         a = cls.__new__(cls)
         Adapter.__init__(a, ModelSpec(**meta["model"]), FeatureSpec(**meta["features"]), meta["inputs"], meta["columns"], device)
+        if a.spec.template == "plugin":
+            from ..plugins import check_run_plugin
+
+            a.plugin_file = check_run_plugin(run_dir)
         a.feat = Featurizer.from_dict(json.loads((run_dir / "featurizer.json").read_text(encoding="utf-8")))
         if a.fspec.kind == "embeddings" and a.feat.text_cols:
             a.feat.encoder = Encoder(a.fspec.encoder, a.fspec.encoder_max_length, device)
@@ -399,7 +406,9 @@ class LoadedModel:
         self.device = device
         fam = meta["family"]
         self.adapter = ADAPTERS[fam].load(run_dir, meta, device)
-        out_dim = len(self.labels) if self.task == "classification" else 1
+        self.threshold = float(lab.get("threshold") or 0.0)  # below it, ask instead of answering
+        self.label_threshold = float(lab.get("label_threshold") or 0.5)
+        out_dim = len(self.labels) or 1
         if fam == "transformer" and (run_dir / "hf_model").exists():
             from transformers import AutoModelForSequenceClassification
 
@@ -419,6 +428,11 @@ class LoadedModel:
         inputs = self.meta["inputs"]
         recs = []
         for r in rows:
+            if isinstance(r, str) and len(inputs) > 1 and r.lstrip().startswith("{"):
+                try:  # an object typed as text, such as a golden test written on the canvas
+                    r = json.loads(r)
+                except json.JSONDecodeError:
+                    raise ValueError("The input looks like an object but is not valid JSON.") from None
             if isinstance(r, dict):
                 missing = [c for c in inputs if c not in r]
                 if missing:
@@ -431,7 +445,7 @@ class LoadedModel:
         return pd.DataFrame(recs)
 
     def raw(self, df: pd.DataFrame, batch: int = 256) -> np.ndarray:
-        """Probabilities (classification, temperature-scaled) or values in the target's units (regression)."""
+        """Probabilities (classification: temperature-scaled; multilabel: one per label) or values in the target's units (regression)."""
         torch = self.torch
         prepared = self.adapter.prepare(df)
         n = self.adapter.size(prepared)
@@ -442,6 +456,8 @@ class LoadedModel:
                 o = self.adapter.forward(self.net, self.adapter.collate(prepared, idx)).float()
                 if self.task == "classification":
                     outs.append(torch.softmax(o / self.temperature, 1).cpu().numpy())
+                elif self.task == "multilabel":
+                    outs.append(torch.sigmoid(o).cpu().numpy())
                 else:
                     v = o.squeeze(1).cpu().numpy()
                     m, s = self.y_scale or (0.0, 1.0)
@@ -450,14 +466,24 @@ class LoadedModel:
             return np.zeros((0, len(self.labels) or 1))
         return np.concatenate(outs)
 
-    def predict(self, rows: list[Any], top_k: int = 3) -> list[dict]:
-        df = self.inputs_frame(rows)
-        p = self.raw(df)
+    def predict(self, rows: list[Any], top_k: int = 3, threshold: float | None = None) -> list[dict]:
+        return self.answers(self.raw(self.inputs_frame(rows)), top_k, threshold)
+
+    def answers(self, p: np.ndarray, top_k: int = 3, threshold: float | None = None) -> list[dict]:
+        """Turn raw() output into answers. `clarify` is true when the model is less sure than the threshold."""
+        t = self.threshold if threshold is None else float(threshold)
         out = []
-        for i in range(len(df)):
-            if self.task == "classification":
+        for i in range(len(p)):
+            if self.task == "multilabel":
+                cut = self.label_threshold if threshold is None else t
+                order = np.argsort(-p[i])
+                got = sorted(self.labels[j] for j in order if p[i, j] >= cut)
+                out.append({"label": ", ".join(got) or "(none)", "labels": got,
+                            "confidence": round(float(np.maximum(p[i], 1 - p[i]).min()), 4),
+                            "top": [{"label": self.labels[j], "p": round(float(p[i, j]), 4)} for j in order[:top_k]]})
+            elif self.task == "classification":
                 order = np.argsort(-p[i])[:top_k]
-                out.append({"label": self.labels[order[0]], "confidence": round(float(p[i, order[0]]), 4),
+                out.append({"label": self.labels[order[0]], "confidence": round(float(p[i, order[0]]), 4), "clarify": bool(p[i, order[0]] < t),
                             "top": [{"label": self.labels[j], "p": round(float(p[i, j]), 4)} for j in order]})
             else:
                 out.append({"value": float(p[i])})

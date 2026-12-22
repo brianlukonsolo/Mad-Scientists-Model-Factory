@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { api, fmt, type SearchHit } from "../api";
 import { useStore } from "../store";
-import { Seg, Tag } from "../ui/controls";
+import { About, NO_ABOUT } from "./About";
+import { Seg } from "../ui/controls";
 
 type Kind = "template" | "tabular" | "llm" | "copula";
 
@@ -69,6 +70,7 @@ export function GeneratePanel() {
   const notify = useStore((s) => s.notify);
   const [kind, setKind] = useState<Kind>("template");
   const [name, setName] = useState("npc-intents");
+  const [about, setAbout] = useState(NO_ABOUT);
   const [text, setText] = useState(JSON.stringify(EXAMPLES.template(), null, 2));
   const [preview, setPreview] = useState<Record<string, unknown>[] | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
@@ -109,7 +111,7 @@ export function GeneratePanel() {
     setBusy("Generating…");
     setErr(null);
     try {
-      const job = await track(await api.generate(kind, spec, name || undefined));
+      const job = await track(await api.generate(kind, spec, name || undefined, false, about));
       if (job.status !== "done") throw new Error(job.error ?? `Generation ${job.status}`);
       const m = await api.dataset(job.result.dataset_id);
       useDataset(m);
@@ -130,8 +132,9 @@ export function GeneratePanel() {
         <div className="field-label">Dataset name</div>
         <input className="text" value={name} onChange={(e) => setName(e.target.value)} aria-label="Dataset name" />
       </div>
+      <About value={about} onChange={setAbout} />
       <div className="field">
-        <div className="field-label">Spec <a className="linkbtn" href="/api/guide?topic=synthetic" target="_blank" rel="noreferrer">format guide</a></div>
+        <div className="field-label">Spec <a className="linkbtn" href={api.guideUrl("synthetic")} target="_blank" rel="noreferrer">format guide</a></div>
         <textarea className="text code" rows={14} spellCheck={false} value={text} onChange={(e) => setText(e.target.value)} aria-label="Generator spec as JSON" />
       </div>
       <div className="inline">
@@ -160,6 +163,9 @@ export function DownloadPanel() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [url, setUrl] = useState("");
+  const [sha, setSha] = useState("");
+  const [description, setDescription] = useState("");
+  const [splits, setSplits] = useState<string[] | null>(null);
 
   const search = async () => {
     if (!q.trim()) return;
@@ -168,7 +174,7 @@ export function DownloadPanel() {
     setBusy(null);
   };
   const choose = async (h: SearchHit) => {
-    setChosen(h); setInfo(null); setConfig("");
+    setChosen(h); setInfo(null); setConfig(""); setSplits(null);
     if (h.source !== "huggingface") return;
     try {
       const r = await api.download({ source: h.source, ref: h.id, dry_run: true });
@@ -179,7 +185,8 @@ export function DownloadPanel() {
   const download = async (src: string, ref: string) => {
     setBusy("Downloading and profiling…"); setErr(null);
     try {
-      const job = await track(await api.download({ source: src, ref, config: config || undefined, max_rows: maxRows ? Number(maxRows) : undefined }));
+      const job = await track(await api.download({ source: src, ref, config: config || undefined, max_rows: maxRows ? Number(maxRows) : undefined,
+        splits: splits ?? undefined, sha256: src === "url" && sha.trim() ? sha.trim() : undefined, description: description || undefined }));
       if (job.status !== "done") throw new Error(job.error ?? `Download ${job.status}`);
       const m = await api.dataset(job.result.dataset_id);
       useDataset(m);
@@ -192,14 +199,16 @@ export function DownloadPanel() {
     <>
       <div className="field">
         <div className="field-label">Search</div>
-        <Seg label="Source" value={source} onChange={(v) => { setSource(v); setHits(null); }}
-          options={[{ value: "huggingface", label: "Hugging Face" }, { value: "openml", label: "OpenML" }, { value: "url", label: "A URL" }]} />
+        <Seg label="Source" value={source} onChange={(v) => { setSource(v); setHits(null); setChosen(null); setInfo(null); setConfig(""); setSplits(null); }}
+          options={[{ value: "huggingface", label: "Hugging Face" }, { value: "openml", label: "OpenML" }, { value: "kaggle", label: "Kaggle" }, { value: "url", label: "A URL" }]} />
       </div>
-      {source === "url" ? (
+      {source === "url" || source === "kaggle" ? (
         <div className="field">
-          <input className="text" placeholder="https://… a CSV, JSONL, Parquet or zip" value={url} onChange={(e) => setUrl(e.target.value)} aria-label="File URL" />
-          <button className="btn primary wide" disabled={!url.trim() || !!busy} onClick={() => void download("url", url.trim())}>Download</button>
-          <div className="field-hint">Archives are unpacked safely. Pickle files are never loaded.</div>
+          <input className="text" placeholder={source === "url" ? "https://… a CSV, JSONL, Parquet or zip" : "owner/dataset, from the page address"} value={url} onChange={(e) => setUrl(e.target.value)} aria-label={source === "url" ? "File URL" : "Kaggle dataset"} />
+          {source === "url" && <input className="text" placeholder="SHA-256 to check, if you have it" value={sha} onChange={(e) => setSha(e.target.value)} aria-label="SHA-256 checksum" />}
+          <input className="text" placeholder="What the data is, optional" value={description} onChange={(e) => setDescription(e.target.value)} aria-label="Description" />
+          <button className="btn primary wide" disabled={!url.trim() || !!busy} onClick={() => void download(source, url.trim())}>Download</button>
+          <div className="field-hint">{source === "kaggle" && "Needs KAGGLE_USERNAME and KAGGLE_KEY in .env. "}Archives are unpacked safely. Pickle files are never loaded.</div>
         </div>
       ) : (
         <div className="inline">
@@ -235,13 +244,23 @@ export function DownloadPanel() {
               {Object.keys(info.configs ?? {}).length > 1 && (
                 <div className="field">
                   <div className="field-label">Subset</div>
-                  <select className="text" value={config} onChange={(e) => setConfig(e.target.value)} aria-label="Subset">
+                  <select className="text" value={config} onChange={(e) => { setConfig(e.target.value); setSplits(null); }} aria-label="Subset">
                     {Object.keys(info.configs!).map((c) => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
               )}
               {config && info.configs?.[config] && (
-                <div className="tagrow">{Object.entries(info.configs[config]).map(([s, b]) => <Tag key={s} kind="muted">{s} {b}</Tag>)}</div>
+                <div className="field">
+                  <div className="field-label">Splits to download</div>
+                  <div className="tagrow">{Object.entries(info.configs[config]).map(([s, b]) => {
+                    const all = Object.keys(info.configs![config]);
+                    const on = (splits ?? all).includes(s);
+                    return <label key={s} className="tick"><input type="checkbox" checked={on} onChange={() => {
+                      const next = on ? (splits ?? all).filter((x) => x !== s) : [...(splits ?? all), s];
+                      if (next.length) setSplits(next.length === all.length ? null : next);
+                    }} /> {s} {b}</label>;
+                  })}</div>
+                </div>
               )}
             </>
           )}

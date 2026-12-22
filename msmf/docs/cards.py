@@ -12,7 +12,7 @@ SECTIONS = ("summary", "intended_use", "out_of_scope", "limitations", "ethics", 
 
 
 FAMILY_NAME = {"linear": "linear model", "mlp": "dense neural network (MLP)", "textcnn": "text CNN", "transformer": "fine-tuned transformer",
-               "image": "image CNN"}
+               "image": "image CNN", "plugin": "custom plugin network"}
 
 def _pct(v) -> str:
     return "n/a" if v is None else f"{v * 100:.1f}%"
@@ -50,7 +50,7 @@ def render(run_dir: Path) -> str:
     front = ["---", f"license: {edits.get('license') or 'other'}", "library_name: pytorch", "tags:"] + [f"- {t}" for t in tags if t]
     if model.get("template") == "transformer":
         front.append(f"base_model: {model.get('base_model')}")
-    front.append(f"pipeline_tag: {'text-classification' if task == 'classification' and model.get('template') != 'image' else 'image-classification' if model.get('template') == 'image' else 'tabular-regression'}")
+    front.append(f"pipeline_tag: {'text-classification' if task != 'regression' and model.get('template') != 'image' else 'image-classification' if model.get('template') == 'image' else 'tabular-regression'}")
     front.append("---")
 
     family = FAMILY_NAME.get(model.get("template", ""), model.get("template", "model"))
@@ -67,6 +67,10 @@ def render(run_dir: Path) -> str:
           + (f" ({model.get('backbone')})" if model.get("template") == "image" else "") + " |",
           f"| Trainable parameters | {s.get('trainable', 0):,} |"]
     gates = (s.get("gates") or {})
+    release = read_json(Path(run["workspace"]) / "releases.json", {}) if run.get("workspace") else {}
+    stage = next((r for r in reversed(release.get("releases", [])) if r["run_id"] == run.get("id")), None)
+    if stage:
+        L.append(f"| Release stage | {stage['stage']} of `{stage['model']}`" + (f": {stage['notes']}" if stage.get("notes") else "") + " |")
     if gates.get("passed") is not None:
         L.append(f"| Acceptance gates | {'✅ all passed' if gates['passed'] else '❌ some failed'} |")
     L.append("")
@@ -114,6 +118,14 @@ def render(run_dir: Path) -> str:
     L += ["## Evaluation", ""]
     if not test:
         L += ["_No evaluation yet._", ""]
+    elif task == "multilabel":
+        L += [f"Results on the **{test_name}** set ({test.get('n', 0):,} rows). Brackets are 95% bootstrap intervals.", "",
+              "| Metric | Value |", "|---|---:|"]
+        for name, key in (("Every label right", "accuracy"), ("Micro F1", "micro_f1"), ("Macro F1", "macro_f1")):
+            lo, hi = test.get(f"{key}_ci") or [None, None]
+            L.append(f"| {name} | {_pct(test.get(key))} [{_pct(lo)}, {_pct(hi)}] |")
+        L += [f"| Label threshold | {test.get('threshold')} |", "", "### Per label", "", "| Label | Precision | Recall | F1 | Rows |", "|---|---:|---:|---:|---:|"]
+        L += [f"| {r['label']} | {_pct(r['precision'])} | {_pct(r['recall'])} | {_pct(r['f1'])} | {r['support']:,} |" for r in test.get("per_class", [])[:60]]
     elif task == "classification":
         L += [f"Results on the **{test_name}** set ({test.get('n', 0):,} rows). Brackets are 95% bootstrap intervals.", "",
               "| Metric | Value |", "|---|---:|",
@@ -145,7 +157,7 @@ def render(run_dir: Path) -> str:
     for name, rep in d["extra"].items():
         if rep:
             L += ["", f"### Extra evaluation: {rep.get('dataset_name', name)}", "",
-                  f"{rep.get('n', 0):,} rows. " + (f"Accuracy {_pct(rep.get('accuracy'))}, macro F1 {_pct(rep.get('macro_f1'))}." if task == "classification"
+                  f"{rep.get('n', 0):,} rows. " + (f"Accuracy {_pct(rep.get('accuracy'))}, macro F1 {_pct(rep.get('macro_f1'))}." if task != "regression"
                                                    else f"MAE {_num(rep.get('mae'))}, RMSE {_num(rep.get('rmse'))}.")]
     L.append("")
     if gates.get("results"):

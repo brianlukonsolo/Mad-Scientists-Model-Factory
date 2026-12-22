@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { api, compact, duration, fmt, pct, type ClassReport, type JobStatus, type RegReport, type RunStatus } from "../api";
-import { deriveRun, TEMPLATE_NAME, useStore, type DrawerTab } from "../store";
+import { api, compact, duration, fmt, pct, WHO, when, type Baseline, type ClassReport, type GoldenResult, type Job, type MultiReport, type PerClass, type RegReport } from "../api";
+import { deriveRun, useStore, type DrawerTab } from "../store";
 import { Markdown } from "../ui/Markdown";
 import { Bars, Confusion, Histogram, LineChart, Scatter, SERIES } from "../ui/charts";
 import { Seg, Tag } from "../ui/controls";
-
-const STATUS: Record<RunStatus, { kind: "ok" | "warn" | "bad" | "muted" | "run"; label: string }> = {
-  queued: { kind: "muted", label: "Queued" }, running: { kind: "run", label: "Training" }, done: { kind: "ok", label: "Done" },
-  failed: { kind: "bad", label: "Failed" }, stopped: { kind: "warn", label: "Stopped" }, cancelled: { kind: "muted", label: "Cancelled" },
-  interrupted: { kind: "bad", label: "Interrupted" },
-};
+import { JobResult } from "../ui/JobResult";
+import { Activity } from "./Activity";
+import { DataRows } from "./Data";
+import { Errors } from "./Errors";
+import { Releases } from "./Releases";
+import { Runs } from "./Runs";
+import { JOB, STATUS } from "./status";
+import { WorkspaceTab } from "./WorkspaceTab";
 
 function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] {
   const ref = useRef<T>(null);
@@ -46,7 +48,7 @@ function Training() {
   const [scoreRef, scoreW] = useWidth<HTMLDivElement>();
   if (!run) return <p className="drawer-empty">Press Run pipeline to train. Live loss, dev scores and GPU use appear here.</p>;
   const d = deriveRun(events);
-  const cls = (d.model?.task ?? "classification") === "classification";
+  const cls = d.model?.task !== "regression";
   const total = d.plan?.epochs ?? run.config.train.epochs;
   const live = run.status === "running" || run.status === "queued";
   const lastStatus = [...events].reverse().find((e) => e.type === "status");
@@ -107,6 +109,66 @@ function Training() {
   );
 }
 
+/** What a model that learned nothing would score. */
+function Beats({ b, score, metric }: { b?: Baseline; score: number; metric: "accuracy" | "mae" }) {
+  const base = b?.[metric];
+  if (base == null) return null;
+  const f = (v: number) => (metric === "mae" ? fmt(v, 3) : pct(v));
+  const better = metric === "mae" ? score < base : score > base;
+  return <div className="tile"><span>Baseline</span><b>{f(base)}</b><small>{b?.name ?? "The simplest guess"}. {better ? "The model beats it." : "The model does not beat it."}</small></div>;
+}
+
+function PerLabel({ rows }: { rows: PerClass[] }) {
+  return (
+    <Panel title="Per label" className="perlabel">
+      <table className="mini">
+        <thead><tr><th>Label</th><th className="r">Precision</th><th className="r">Recall</th><th>F1</th><th className="r">Rows</th></tr></thead>
+        <tbody>
+          {[...rows].sort((x, y) => x.f1 - y.f1).map((c) => (
+            <tr key={c.label}>
+              <td>{c.label}</td><td className="r">{pct(c.precision)}</td><td className="r">{pct(c.recall)}</td>
+              <td className="barcell"><i><em style={{ width: `${c.f1 * 100}%` }} /></i><b>{pct(c.f1)}</b></td><td className="r">{fmt(c.support)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </Panel>
+  );
+}
+
+function MultiView({ r }: { r: MultiReport }) {
+  const setDrawer = useStore((s) => s.setDrawer);
+  return (
+    <div className="report-grid">
+      <div className="tiles">
+        <div className="tile hero"><span>All labels right</span><b>{pct(r.accuracy)}</b><small>{fmt(r.correct)} of {fmt(r.n)} rows, 95% interval {pct(r.accuracy_ci[0])} to {pct(r.accuracy_ci[1])}</small></div>
+        <div className="tile"><span>Micro F1</span><b>{pct(r.micro_f1)}</b><small>{pct(r.micro_f1_ci[0])} to {pct(r.micro_f1_ci[1])}</small></div>
+        <div className="tile"><span>Macro F1</span><b>{pct(r.macro_f1)}</b><small>{pct(r.macro_f1_ci[0])} to {pct(r.macro_f1_ci[1])}</small></div>
+        <div className="tile"><span>Single labels right</span><b>{pct(r.hamming_accuracy)}</b><small>Each label counted on its own</small></div>
+        <Beats b={r.baseline} score={r.accuracy} metric="accuracy" />
+      </div>
+      <PerLabel rows={r.per_class} />
+      {r.slices && <Panel title="By slice" className="slices"><Bars rows={r.slices.map((s) => ({ label: s.name, value: s.accuracy, note: `${s.correct} of ${s.n}` }))} format={(v) => pct(v)} /></Panel>}
+      <Panel title="Confident mistakes" className="mistakes" aside={<button className="linkbtn" onClick={() => setDrawer(true, "errors")}>See all</button>}>
+        <table className="mini"><thead><tr><th>Text</th><th>True</th><th>Predicted</th></tr></thead>
+          <tbody>{r.mistakes.slice(0, 15).map((m) => <tr key={m.index}><td className="txt" title={m.text ?? ""}>{m.text ?? `Row ${m.index}`}</td><td>{m.true}</td><td>{m.pred}</td></tr>)}</tbody></table>
+      </Panel>
+    </div>
+  );
+}
+
+function GoldenPanel({ cases }: { cases: GoldenResult[] }) {
+  const show = (v: unknown) => (v == null ? "–" : typeof v === "object" ? JSON.stringify(v) : typeof v === "number" ? fmt(v, 3) : String(v));
+  const bad = cases.filter((c) => !c.passed);
+  return (
+    <section className="panel golden-res">
+      <header><h3>Golden tests: {cases.length - bad.length} of {cases.length} passed</h3></header>
+      {bad.length > 0 && <table className="mini"><thead><tr><th>Input</th><th>Expected</th><th>Got</th><th>Note</th></tr></thead>
+        <tbody>{bad.map((c, i) => <tr key={i}><td>{show(c.input)}</td><td>{show(c.expected)}</td><td className="wrong">{c.error ?? show(c.got)}</td><td>{c.note}</td></tr>)}</tbody></table>}
+    </section>
+  );
+}
+
 function ClassView({ r }: { r: ClassReport }) {
   const [confRef, confW] = useWidth<HTMLDivElement>();
   const [curveRef, curveW] = useWidth<HTMLDivElement>();
@@ -122,24 +184,13 @@ function ClassView({ r }: { r: ClassReport }) {
         <div className="tile"><span>Balanced accuracy</span><b>{pct(r.balanced_accuracy)}</b><small>Every label counts equally</small></div>
         <div className="tile"><span>Answered at {a.threshold} confidence</span><b>{fmt(a.routed)} of {fmt(r.n)}</b><small>{fmt(a.right)} right, {fmt(a.clarified)} asked to clarify</small></div>
         <div className="tile"><span>Calibration error</span><b>{pct(r.calibration.ece)}</b><small>Gap between confidence and accuracy</small></div>
+        <Beats b={r.baseline} score={r.accuracy} metric="accuracy" />
         {lat?.cpu && <div className="tile"><span>Latency, one row</span><b>{fmt(lat.cpu.p50, 2)} ms</b><small>CPU p50, p95 {fmt(lat.cpu.p95, 2)} ms{lat.cuda ? `; GPU p50 ${fmt(lat.cuda.p50, 2)} ms` : ""}</small></div>}
       </div>
       <Panel title="Confusion" className="confusion" aside={<span className="muted">rows are the true label</span>}>
         <div ref={confRef} className="fill"><Confusion labels={r.labels} matrix={r.confusion} size={Math.min(confW, 120 + r.labels.length * 40)} /></div>
       </Panel>
-      <Panel title="Per label" className="perlabel">
-        <table className="mini">
-          <thead><tr><th>Label</th><th className="r">Precision</th><th className="r">Recall</th><th>F1</th><th className="r">Rows</th></tr></thead>
-          <tbody>
-            {[...r.per_class].sort((x, y) => x.f1 - y.f1).map((c) => (
-              <tr key={c.label}>
-                <td>{c.label}</td><td className="r">{pct(c.precision)}</td><td className="r">{pct(c.recall)}</td>
-                <td className="barcell"><i><em style={{ width: `${c.f1 * 100}%` }} /></i><b>{pct(c.f1)}</b></td><td className="r">{fmt(c.support)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </Panel>
+      <PerLabel rows={r.per_class} />
       {r.slices && (
         <Panel title={`By ${sliceName ?? "slice"}`} className="slices">
           <Bars rows={r.slices.map((s) => ({ label: s.name, value: s.accuracy, note: `${s.correct} of ${s.n}, macro F1 ${pct(s.macro_f1)}` }))} format={(v) => pct(v)} />
@@ -158,7 +209,7 @@ function ClassView({ r }: { r: ClassReport }) {
             series={[{ name: "Actual accuracy", color: SERIES[0], points: r.calibration.bins.map((b) => [b.confidence, b.accuracy] as [number, number]), markers: true }]} />
         </div>
       </Panel>
-      <Panel title="Confident mistakes" className="mistakes">
+      <Panel title="Confident mistakes" className="mistakes" aside={<button className="linkbtn" onClick={() => useStore.getState().setDrawer(true, "errors")}>See all</button>}>
         <table className="mini">
           <colgroup><col /><col style={{ width: 74 }} /><col style={{ width: 74 }} /><col style={{ width: 52 }} /></colgroup>
           <thead><tr><th>Text</th><th>True</th><th>Predicted</th><th className="r">Sure</th></tr></thead>
@@ -182,6 +233,7 @@ function RegView({ r }: { r: RegReport }) {
         <div className="tile hero"><span>Mean absolute error</span><b>{fmt(r.mae, 3)}</b><small>95% interval {fmt(r.mae_ci[0], 3)} to {fmt(r.mae_ci[1], 3)}</small></div>
         <div className="tile"><span>RMSE</span><b>{fmt(r.rmse, 3)}</b></div>
         <div className="tile"><span>R²</span><b>{fmt(r.r2, 3)}</b><small>Share of variance explained</small></div>
+        <Beats b={r.baseline} score={r.mae} metric="mae" />
       </div>
       <Panel title="Errors" className="curve"><div ref={hRef} className="fill"><Histogram counts={r.residuals.counts} edges={r.residuals.edges} width={hW} height={200} xLabel="predicted minus true" /></div></Panel>
       <Panel title="Predicted against true" className="calib"><div ref={sRef} className="fill"><Scatter points={r.scatter} width={sW} height={200} /></div></Panel>
@@ -213,48 +265,39 @@ function Evaluation() {
         <Seg label="Evaluation set" value={r.set} onChange={setReportSet} options={names.map((n) => ({ value: n, label: `${n} (${fmt(ev.sets[n].n)})` }))} />
         <span className="muted">Run {run.id}, best epoch {run.summary?.best_epoch}</span>
       </div>
-      {r.task === "classification" ? <ClassView r={r} /> : <RegView r={r} />}
+      {ev.golden?.cases && ev.golden.cases.length > 0 && <GoldenPanel cases={ev.golden.cases} />}
+      {r.task === "classification" ? <ClassView r={r} /> : r.task === "multilabel" ? <MultiView r={r} /> : <RegView r={r} />}
     </div>
   );
 }
 
-function Runs() {
-  const runs = useStore((s) => s.runs);
-  const active = useStore((s) => s.activeRun?.id);
-  const openRun = useStore((s) => s.openRun);
-  if (!runs.length) return <p className="drawer-empty">No runs yet. Every run you start is listed here so you can compare them.</p>;
-  const best = Math.max(...runs.map((r) => r.summary?.sets.test?.macro_f1 ?? -1));
+function JobRow({ j }: { j: Job }) {
+  const refresh = useStore((s) => s.refreshJobs);
+  const notify = useStore((s) => s.notify);
+  const [open, setOpen] = useState<{ job: Job; log: string } | null>(null);
+  const p = j.status === "done" ? null : j.progress; // a finished job keeps its last note, which reads as unfinished
+  const live = j.status === "running" || j.status === "queued";
+  const toggle = async () => {
+    if (open) return setOpen(null);
+    try {
+      const [job, log] = await Promise.all([api.job(j.id), api.log("job", j.id)]);
+      setOpen({ job, log: [log.error, log.log].filter(Boolean).join("\n\n") });
+    } catch (e) { notify((e as Error).message, "error"); }
+  };
   return (
-    <table className="mini runs">
-      <thead><tr><th>Run</th><th>Status</th><th>Layers</th><th>Dataset</th><th className="r">Test accuracy</th><th className="r">Test macro F1</th><th className="r">Epochs</th><th className="r">Time</th><th>Started</th></tr></thead>
-      <tbody>
-        {runs.map((r) => {
-          const t = r.summary?.sets.test;
-          return (
-            <tr key={r.id} className={`${r.id === active ? "on" : ""}`} onClick={() => void openRun(r.id, r.status === "done" ? "evaluation" : "training")}>
-              <td><b>{r.id}</b> {r.name}</td>
-              <td><Tag kind={STATUS[r.status].kind}>{r.queue_position ? `Queued, ${r.queue_position}` : STATUS[r.status].label}</Tag></td>
-              <td>{r.template === "mlp" ? r.hidden.join(", ") : TEMPLATE_NAME[r.template as keyof typeof TEMPLATE_NAME] ?? r.template}
-                {r.tags?.sweep ? <span className="muted"> trial</span> : null}
-                {r.summary?.gates?.passed === false && <> <Tag kind="bad">Gate failed</Tag></>}</td>
-              <td>{r.dataset_id}</td>
-              <td className="r">{t ? pct(t.accuracy) : "–"}</td>
-              <td className="r">{t ? <>{pct(t.macro_f1)}{t.macro_f1 === best && runs.length > 1 && <span className="star"> best</span>}</> : "–"}</td>
-              <td className="r">{r.summary ? r.summary.epochs_run : r.progress ? r.progress.epoch : "–"}</td>
-              <td className="r">{duration(r.seconds)}</td>
-              <td>{r.created.replace("T", " ").slice(0, 16)}</td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
+    <>
+      <tr onClick={() => void toggle()}>
+        <td><b>{j.title}</b> <span className="muted">{j.kind}</span>{j.error && <div className="errline">{j.error}</div>}</td>
+        <td><Tag kind={JOB[j.status]?.kind ?? "muted"}>{JOB[j.status]?.label ?? j.status}</Tag></td>
+        <td>{p ? <>{p.total ? <span className="jobbar"><span style={{ width: `${Math.min(100, (p.done / p.total) * 100)}%` }} /></span> : null}{p.text ?? ""}</> : "–"}</td>
+        <td>{WHO[j.by ?? "person"]}</td><td>{when(j.created)}</td>
+        <td className="r">{live ? <button className="btn sm ghost" onClick={(e) => { e.stopPropagation(); void api.cancelJob(j.id).then(refresh); }}>Cancel</button>
+          : <button className="btn sm ghost" aria-expanded={!!open}>{open ? "Hide" : "Details"}</button>}</td>
+      </tr>
+      {open && <tr className="sub"><td colSpan={6}><JobResult job={open.job} />{open.log && <details><summary>Log</summary><pre className="logbox">{open.log}</pre></details>}</td></tr>}
+    </>
   );
 }
-
-const JOB: Record<JobStatus, { kind: "ok" | "warn" | "bad" | "muted" | "run"; label: string }> = {
-  queued: { kind: "muted", label: "Queued" }, running: { kind: "run", label: "Working" }, done: { kind: "ok", label: "Done" },
-  failed: { kind: "bad", label: "Failed" }, cancelled: { kind: "muted", label: "Cancelled" }, interrupted: { kind: "bad", label: "Interrupted" },
-};
 
 function Jobs() {
   const jobs = useStore((s) => s.jobs);
@@ -262,23 +305,9 @@ function Jobs() {
   useEffect(() => { void refresh(); }, [refresh]);
   if (!jobs.length) return <p className="drawer-empty">Data generation, downloads, exports, sweeps and extra evaluations run as background jobs and show up here, including the ones an agent starts over MCP.</p>;
   return (
-    <table className="runs">
-      <thead><tr><th>Job</th><th>Status</th><th>Progress</th><th>Started</th><th></th></tr></thead>
-      <tbody>
-        {jobs.map((j) => {
-          const p = j.progress;
-          const live = j.status === "running" || j.status === "queued";
-          return (
-            <tr key={j.id}>
-              <td><b>{j.title}</b> <span className="muted">{j.kind}</span>{j.error && <div className="errline">{j.error}</div>}</td>
-              <td><Tag kind={JOB[j.status]?.kind ?? "muted"}>{JOB[j.status]?.label ?? j.status}</Tag></td>
-              <td>{p ? <>{p.total ? <span className="jobbar"><span style={{ width: `${Math.min(100, (p.done / p.total) * 100)}%` }} /></span> : null}{p.text ?? ""}</> : "–"}</td>
-              <td>{j.created.replace("T", " ").slice(0, 16)}</td>
-              <td className="r">{live && <button className="btn sm ghost" onClick={() => void api.cancelJob(j.id).then(refresh)}>Cancel</button>}</td>
-            </tr>
-          );
-        })}
-      </tbody>
+    <table className="mini runs">
+      <thead><tr><th>Job</th><th>Status</th><th>Progress</th><th>By</th><th>Started</th><th /></tr></thead>
+      <tbody>{jobs.map((j) => <JobRow key={j.id} j={j} />)}</tbody>
     </table>
   );
 }
@@ -315,14 +344,15 @@ export function Drawer() {
   const events = useStore((s) => s.events);
   const d = run && (run.status === "running" || run.status === "queued") ? deriveRun(events) : null;
   const busyJobs = useStore((s) => s.jobs.filter((j) => j.status === "running" || j.status === "queued").length);
-  const tabs: { id: DrawerTab; label: string }[] = [{ id: "training", label: "Training" }, { id: "evaluation", label: "Evaluation" }, { id: "runs", label: "Runs" },
-    { id: "card", label: "Model card" }, { id: "jobs", label: busyJobs ? `Jobs (${busyJobs})` : "Jobs" }];
+  const tabs: { id: DrawerTab; label: string }[] = [{ id: "data", label: "Rows" }, { id: "training", label: "Training" }, { id: "evaluation", label: "Evaluation" },
+    { id: "errors", label: "Errors" }, { id: "runs", label: "Runs" }, { id: "releases", label: "Releases" },
+    { id: "card", label: "Model card" }, { id: "jobs", label: busyJobs ? `Jobs (${busyJobs})` : "Jobs" }, { id: "activity", label: "Activity" }, { id: "workspace", label: "Workspace" }];
   return (
     <section className={`drawer ${open ? "open" : ""}`} aria-label="Run details">
       <div className="drawer-bar">
         <div className="tabs" role="tablist">
           {tabs.map((t) => (
-            <button key={t.id} role="tab" aria-selected={open && tab === t.id} className={open && tab === t.id ? "on" : ""}
+            <button key={t.id} data-tab={t.id} role="tab" aria-selected={open && tab === t.id} className={open && tab === t.id ? "on" : ""}
               onClick={() => setDrawer(!(open && tab === t.id), t.id)}>{t.label}</button>
           ))}
         </div>
@@ -337,7 +367,12 @@ export function Drawer() {
       </div>
       {open && (
         <div className="drawer-body">
+          {tab === "data" && <DataRows />}
           {tab === "training" && <Training />}
+          {tab === "errors" && <Errors />}
+          {tab === "releases" && <Releases />}
+          {tab === "activity" && <Activity />}
+          {tab === "workspace" && <WorkspaceTab />}
           {tab === "evaluation" && <Evaluation />}
           {tab === "runs" && <Runs />}
           {tab === "card" && <Card />}

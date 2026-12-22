@@ -88,9 +88,9 @@ def main() -> None:
                 m = get(req["run_dir"])
                 load_ms = (time.perf_counter() - t0) * 1000
                 t1 = time.perf_counter()
-                preds = m.predict(req["inputs"], top_k=int(req.get("top_k", 3)))
+                preds = m.predict(req["inputs"], top_k=int(req.get("top_k", 3)), threshold=req.get("threshold"))
                 out = {"predictions": preds, "ms": round((time.perf_counter() - t1) * 1000, 2), "load_ms": round(load_ms, 1),
-                       "task": m.task}
+                       "task": m.task, "threshold": m.threshold}
         except Exception as e:  # noqa: BLE001 - errors go back to the caller
             out = {"error": f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e)}
         sys.stdout.write(json.dumps(out, default=float) + "\n")

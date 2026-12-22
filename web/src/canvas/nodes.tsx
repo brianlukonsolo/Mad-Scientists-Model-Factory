@@ -55,8 +55,8 @@ function DataBody() {
   return (
     <Shell id="data" side={`v${m.version}`} status={<span className="tagrow"><Tag kind="ok">Ready</Tag>{m.synthetic && <Tag kind="later">Synthetic</Tag>}</span>}>
       <div className="block-title">{m.name}</div>
-      <KV k={{ link: "Linked folder", upload: "Uploaded", synthetic: "Generated", download: "Downloaded", draft: "Written by an agent" }[m.source.kind] ?? "Source"}
-        v={`${m.files.length} files`} />
+      <KV k={{ link: "Linked folder", upload: "Uploaded", synthetic: "Generated", download: "Downloaded", draft: "Written by hand or agent", corrected: "Corrected from" }[m.source.kind] ?? "Source"}
+        v={m.source.kind === "corrected" ? m.source.ref : `${m.files.length} files`} />
       <KV k="Rows" v={fmt(m.rows)} />
       {extra > 0 && <KV k="Extra evaluation sets" v={extra} />}
     </Shell>
@@ -71,7 +71,7 @@ function FieldsBody() {
   return (
     <Shell id="fields" status={ok ? <Tag kind="ok">Mapped</Tag> : <Tag kind="warn">Choose columns</Tag>}>
       <KV k="Input" v={f.inputs.length ? (f.inputs.length > 1 ? `${f.inputs[0]} +${f.inputs.length - 1}` : f.inputs[0]) : "–"} />
-      <KV k="Predict" v={f.target ? `${f.target}${est?.ready && est.task === "classification" ? ` (${est.out_dim} classes)` : ""}` : "–"} />
+      <KV k="Predict" v={f.target ? `${f.target}${est?.ready && est.task !== "regression" ? ` (${est.out_dim} ${est.task === "multilabel" ? "labels" : "classes"})` : ""}` : "–"} />
       <KV k="Slice by" v={f.slice ?? "None"} />
     </Shell>
   );
@@ -152,13 +152,13 @@ function LayersBody() {
   if (!isDense(cfg.model.template)) {
     const t = cfg.model.template;
     const rows = est?.ready && est.layers.length > 2 && !est.layers.some((r) => r.name.startsWith("Layer ")) ? familyRows(est.layers) : null;
-    const side = t === "transformer" ? cfg.model.base_model.split("/").at(-1) : t === "image" ? cfg.model.backbone : `${cfg.model.kernel_sizes.length} filter widths`;
+    const side = t === "transformer" ? cfg.model.base_model.split("/").at(-1) : t === "image" ? cfg.model.backbone : t === "plugin" ? cfg.model.plugin || "Choose one" : `${cfg.model.kernel_sizes.length} filter widths`;
     return (
       <Shell id="layers" title={TEMPLATE_NAME[t]} side={side}>
-        {rows ? <LayerStack rows={rows} width={CATEGORY.layers.width - 26} variant="node" /> : <p className="muted">Working out the layers…</p>}
+        {rows ? <LayerStack rows={rows} width={CATEGORY.layers.width - 26} variant="node" /> : <p className="muted">{t === "plugin" ? "Your own network" : "Working out the layers…"}</p>}
         <div className="block-foot">
-          <span>{t === "textcnn" ? "Trained from scratch" : cfg.model.pretrained === false && t === "image" ? "Random start" : "Pretrained start"}</span>
-          <b>{est?.ready ? `${compact(est.trainable)} trainable` : "–"}</b>
+          <span>{t === "textcnn" || t === "plugin" ? "Trained from scratch" : cfg.model.pretrained === false && t === "image" ? "Random start" : "Pretrained start"}</span>
+          <b>{est?.ready && est.trainable != null ? `${compact(est.trainable)} trainable` : "–"}</b>
         </div>
       </Shell>
     );
@@ -184,12 +184,12 @@ function OutputBody() {
   const est = useStore((s) => s.estimate);
   const cfg = useStore((s) => s.config);
   if (!cfg) return null;
-  const cls = !est?.ready || est.task === "classification";
+  const cls = !est?.ready || est.task !== "regression", multi = est?.ready && est.task === "multilabel";
   return (
-    <Shell id="output" side={cls ? "Softmax" : "Linear"}>
-      <KV k="Task" v={est?.ready ? (cls ? "Classification" : "Regression") : "–"} />
+    <Shell id="output" side={multi ? "Sigmoid" : cls ? "Softmax" : "Linear"}>
+      <KV k="Task" v={est?.ready ? (multi ? "Several labels" : cls ? "Classification" : "Regression") : "–"} />
       <KV k="Units" v={est?.ready ? est.out_dim : "–"} />
-      <KV k="Loss" v={cls ? "Cross-entropy" : "Squared error"} />
+      <KV k="Loss" v={multi ? "Binary cross-entropy" : cls ? "Cross-entropy" : "Squared error"} />
     </Shell>
   );
 }
@@ -260,6 +260,15 @@ function EvaluatorBody() {
     return (
       <Shell id="evaluator" side={`Run ${run.id}, ${set.set}`}>
         <div className="metric-pair"><div><b>{fmt(set.mae, 3)}</b><span>MAE</span></div><div><b>{fmt(set.r2, 3)}</b><span>R²</span></div></div>
+        <Checks />
+        <button className="linkbtn" onPointerDown={(e) => e.stopPropagation()} onClick={() => setDrawer(true, "evaluation")}>Open report</button>
+      </Shell>
+    );
+  }
+  if (set.task === "multilabel") {
+    return (
+      <Shell id="evaluator" side={`Run ${run.id}, ${set.set}`}>
+        <div className="metric-pair"><div><b>{pct(set.accuracy)}</b><span>All labels right</span></div><div><b>{pct(set.micro_f1)}</b><span>Micro F1</span></div></div>
         <Checks />
         <button className="linkbtn" onPointerDown={(e) => e.stopPropagation()} onClick={() => setDrawer(true, "evaluation")}>Open report</button>
       </Shell>

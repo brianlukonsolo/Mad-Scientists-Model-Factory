@@ -8,17 +8,19 @@ Agents start a job, get its id at once, and poll msmf_get_job until it finishes.
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import threading
 import time
 import traceback
+import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .store import Workspace, next_number, now_iso, read_json, write_json
+from .store import ACTOR, FileLock, Workspace, next_number, now_iso, read_json, write_json
 
 JOB_FINAL = {"done", "failed", "cancelled", "interrupted"}
 
@@ -35,9 +37,13 @@ class JobContext:
         self.cancel_event = threading.Event()
         self.dir = manager.job_dir(job_id)
 
+    @property
+    def cancelled(self) -> bool:
+        """Cancelled here, or by another MSMF process sharing the workspace."""
+        return self.cancel_event.is_set() or (self.dir / "CANCEL").exists()
+
     def progress(self, done: float, total: float | None = None, text: str | None = None) -> None:
-        if self.cancel_event.is_set():
-            raise Cancelled()
+        self.check()
         p = {"done": done, "total": total}
         if text:
             p["text"] = text
@@ -49,12 +55,12 @@ class JobContext:
         self.manager._update(self.id, notes=notes)
 
     def check(self) -> None:
-        if self.cancel_event.is_set():
+        if self.cancelled:
             raise Cancelled()
 
 
 class JobManager:
-    def __init__(self, ws: Workspace, threads: int = 3):
+    def __init__(self, ws: Workspace, threads: int = 6):
         self.ws = ws
         self.root = ws.root / "jobs"
         self.root.mkdir(parents=True, exist_ok=True)
@@ -62,6 +68,10 @@ class JobManager:
         self.contexts: dict[str, JobContext] = {}
         self.procs: dict[str, subprocess.Popen] = {}
         self.cv = threading.Condition()
+        # Another MSMF process on the same workspace can tell from this lock that our jobs are alive.
+        self.instance = uuid.uuid4().hex[:12]
+        self._alive = FileLock(ws.locks / f"instance-{self.instance}.lock")
+        self._alive.acquire()
         self._recover()
 
     # ---------- paths and records ----------
@@ -69,6 +79,8 @@ class JobManager:
         return self.root / job_id
 
     def get(self, job_id: str) -> dict | None:
+        if not re.fullmatch(r"job-\d+", str(job_id)):
+            return None
         return read_json(self.job_dir(job_id) / "job.json")
 
     def _update(self, job_id: str, **changes) -> dict:
@@ -80,9 +92,17 @@ class JobManager:
             return job
 
     def _recover(self) -> None:
+        dead: dict[str | None, bool] = {None: True}
         for d in self.root.iterdir():
-            job = read_json(d / "job.json")
+            job = read_json(d / "job.json") if d.is_dir() else None
             if job and job.get("status") not in JOB_FINAL:
+                owner = job.get("instance")
+                if owner not in dead:
+                    lock = FileLock(self.ws.locks / f"instance-{owner}.lock")
+                    dead[owner] = lock.acquire(blocking=False)
+                    lock.release()
+                if not dead[owner]:
+                    continue
                 job.update(status="interrupted", error="MSMF restarted while this job was running. Start it again.", finished=now_iso())
                 write_json(d / "job.json", job)
 
@@ -91,7 +111,7 @@ class JobManager:
         job_id = f"job-{n:05d}"
         self.job_dir(job_id).mkdir(parents=True, exist_ok=True)
         job = {"id": job_id, "kind": kind, "title": title, "status": "queued", "created": now_iso(), "params": params,
-               "progress": None, "result": None, "error": None, "notes": []}
+               "by": ACTOR.get(), "instance": self.instance, "progress": None, "result": None, "error": None, "notes": []}
         write_json(self.job_dir(job_id) / "job.json", job)
         return job
 
@@ -103,7 +123,8 @@ class JobManager:
         self.contexts[job["id"]] = ctx
 
         def wrapped():
-            if ctx.cancel_event.is_set():
+            ACTOR.set(job["by"])
+            if ctx.cancelled:
                 return
             self._update(job["id"], status="running", started=now_iso())
             t0 = time.time()
@@ -136,10 +157,10 @@ class JobManager:
             t0 = time.time()
             try:
                 while proc.poll() is None:
-                    if ctx.cancel_event.is_set() or time.time() - t0 > timeout:
+                    if ctx.cancelled or time.time() - t0 > timeout:
                         proc.kill()
                         proc.wait()
-                        if ctx.cancel_event.is_set():
+                        if ctx.cancelled:
                             raise Cancelled()
                         raise JobError(f"The job ran longer than {timeout / 60:.0f} minutes and was stopped.")
                     time.sleep(0.3)
@@ -163,6 +184,9 @@ class JobManager:
         self.contexts[job["id"]] = ctx
 
         def wrapped():
+            ACTOR.set(job["by"])
+            if ctx.cancelled:
+                return
             self._update(job["id"], status="running", started=now_iso())
             t0 = time.time()
             try:
@@ -200,12 +224,16 @@ class JobManager:
                 continue
             job = read_json(d / "job.json")
             if job and (not kind or job["kind"] == kind):
-                out.append({k: job.get(k) for k in ("id", "kind", "title", "status", "created", "finished", "progress", "error")})
+                out.append({k: job.get(k) for k in ("id", "kind", "title", "status", "created", "finished", "seconds", "progress", "error", "by")}
+                           | {"has_result": job.get("result") is not None})
             if len(out) >= limit:
                 break
         return out
 
     def cancel(self, job_id: str) -> dict | None:
+        if not self.get(job_id):
+            return None
+        (self.job_dir(job_id) / "CANCEL").touch()
         ctx = self.contexts.get(job_id)
         if ctx:
             ctx.cancel_event.set()
@@ -216,6 +244,10 @@ class JobManager:
         if job and job["status"] == "queued":
             job = self._update(job_id, status="cancelled", finished=now_iso())
         return job
+
+    def close(self) -> None:
+        self._alive.release()
+        self._alive.path.unlink(missing_ok=True)
 
     def running(self) -> list[str]:
         return [j["id"] for j in self.list(200) if j["status"] in ("queued", "running")]

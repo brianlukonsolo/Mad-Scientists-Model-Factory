@@ -9,19 +9,20 @@ from __future__ import annotations
 import json
 import sys
 import time
+from pathlib import Path
 
 from ..models.adapters import ImageAdapter, TextCNNAdapter, family
 from ..models.builder import build
 from ..models.spec import FeatureSpec, ModelSpec
 
 
-def make(spec: ModelSpec, in_dim: int, out_dim: int, batch: int, dev):
+def make(spec: ModelSpec, in_dim: int, out_dim: int, batch: int, dev, plugin_file: str | None = None):
     """The network, a function that returns one random input batch for it, and its forward call."""
     import torch
 
     fam = family(spec.template)
     if fam == "vector":
-        return build(spec, in_dim, out_dim), (lambda: torch.randn(batch, in_dim, device=dev)), (lambda n, x: n(x))
+        return build(spec, in_dim, out_dim, Path(plugin_file) if plugin_file else None), (lambda: torch.randn(batch, in_dim, device=dev)), (lambda n, x: n(x))
     if fam == "textcnn":
         a = TextCNNAdapter(spec, FeatureSpec(), ["text"], [{"name": "text", "kind": "text"}], "cpu")
         a.vocab = {f"w{i}": i + 2 for i in range(spec.vocab_size - 2)}
@@ -49,7 +50,7 @@ def main() -> None:
     in_dim, out_dim, batch = int(req["in_dim"]), int(req["out_dim"]), int(req["batch"])
     want = req.get("device", "auto")
     dev = torch.device("cuda" if torch.cuda.is_available() and want in ("auto", "cuda") else "cpu")
-    model, batch_fn, fwd = make(spec, in_dim, out_dim, batch, dev)
+    model, batch_fn, fwd = make(spec, in_dim, out_dim, batch, dev, req.get("plugin_file"))
     model = model.to(dev)
     shapes: list[dict] = []
     hooks = []

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { CATEGORY } from "../canvas/nodes";
-import { isDense, TEMPLATE_NAME, useStore, type NodeId } from "../store";
+import { usesFeatures, TEMPLATE_NAME, useStore, type NodeId } from "../store";
 import { DataInspector } from "./DataInspector";
 import { LayersInspector } from "./LayersInspector";
 import { EvaluatorInspector, ExportInspector, FeaturesInspector, FieldsInspector, OutputInspector, SplitInspector, TrainerInspector } from "./panels";
@@ -19,7 +19,7 @@ export function Inspector() {
   const c = CATEGORY[selected];
   // The model and feature blocks change their name with the model family.
   const title = selected === "layers" && template && template !== "mlp" ? TEMPLATE_NAME[template]
-    : selected === "features" && template && !isDense(template) ? { textcnn: "Word ids", transformer: "Tokenizer", image: "Image prep" }[template as "textcnn"]
+    : selected === "features" && template && !usesFeatures(template) ? { textcnn: "Word ids", transformer: "Tokenizer", image: "Image prep" }[template as "textcnn"]
     : selected === "features" && fkind === "embeddings" ? "Sentence embeddings" : c.title;
   return (
     <aside className="inspector" aria-label={`${title} settings`}>

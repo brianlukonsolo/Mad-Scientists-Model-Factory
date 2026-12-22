@@ -209,7 +209,17 @@ class Model:
             for row in p:
                 order = np.argsort(-row)[:top_k]
                 out.append({"label": labels[order[0]], "confidence": round(float(row[order[0]]), 4),
+                            "clarify": bool(row[order[0]] < float(self.b.get("threshold") or 0)),  # too unsure: ask instead of answering
                             "top": [{"label": labels[j], "p": round(float(row[j]), 4)} for j in order]})
+            return out
+        if self.b["task"] == "multilabel":
+            p = 1 / (1 + np.exp(-np.clip(z, -60, 60)))
+            labels, cut = self.b["labels"], float(self.b.get("label_threshold") or 0.5)
+            out = []
+            for row in p:
+                got = sorted(labels[j] for j in range(len(labels)) if row[j] >= cut)
+                out.append({"label": ", ".join(got) or "(none)", "labels": got,
+                            "top": [{"label": labels[j], "p": round(float(row[j]), 4)} for j in np.argsort(-row)[:top_k]]})
             return out
         mean, std = self.b.get("y_scale") or (0.0, 1.0)
         return [{"value": float(v * std + mean)} for v in z[:, 0]]

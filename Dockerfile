@@ -18,6 +18,7 @@ ENV PYTHONUNBUFFERED=1 \
     UV_LINK_MODE=copy \
     UV_HTTP_TIMEOUT=300 \
     UV_CONCURRENT_DOWNLOADS=4 \
+    UV_COMPILE_BYTECODE=1 \
     MSMF_WORKSPACE=/workspace \
     MSMF_ALLOWED_ROOTS=/data \
     MSMF_WEB_DIST=/app/web/dist \
@@ -27,12 +28,13 @@ ENV PYTHONUNBUFFERED=1 \
     NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,utility
 
+# UV_COMPILE_BYTECODE: every run starts a fresh Python process, and compiled packages load in a fraction of the time.
 WORKDIR /app
 
-# PyTorch first: it is the largest layer and changes least often.
-ARG TORCH_VERSION=2.11.0
+# PyTorch first: it is the largest layer and changes least often. The version lives in the msmf folder.
+COPY msmf/requirements-torch.txt msmf/requirements-torch.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv pip install --system "torch==${TORCH_VERSION}" torchvision --index-url https://download.pytorch.org/whl/cu128
+    uv pip install --system -r msmf/requirements-torch.txt
 
 COPY pyproject.toml README.md ./
 COPY msmf/ msmf/
@@ -40,6 +42,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system -e ".[dev]"
 
 COPY tests/ tests/
+COPY plugins/ plugins/
 COPY --from=web /web/dist web/dist
 
 RUN mkdir -p /workspace /data /models

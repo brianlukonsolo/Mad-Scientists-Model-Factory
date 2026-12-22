@@ -20,16 +20,17 @@ import pandas as pd
 from pydantic import ValidationError
 
 from . import APP_NAME, APP_SHORT, __version__
-from .config import Settings
+from .config import Settings, restricted_by_env
 from .data import synthetic
 from .data.datasets import DataError, DatasetStore, dataset_card
 from .jobs import JobManager
 from .models.builder import estimate as estimate_model
-from .models.spec import MODEL_TYPES, TEMPLATE_DEFAULTS, PipelineConfig
+from .models.spec import MODEL_TYPES, TEMPLATE_DEFAULTS, PipelineConfig, check_settings
 from .serve.predictor import PredictorClient
-from .store import Workspace, now_iso, read_json, slugify, write_json
+from .store import ACTOR, Workspace, locked, now_iso, read_json, slugify, write_json
 from .system import gpu_info, versions
 from .train.queue import RunManager
+from .workbench import PipelineConflict, Workbench
 
 MAX_WAIT = 10.0  # seconds a tool may block (agents often time out tool calls at 15 s)
 
@@ -54,7 +55,7 @@ def _wait(seconds: float | None) -> float:
     return max(0.0, min(float(seconds or 0), MAX_WAIT))
 
 
-class Factory:
+class Factory(Workbench):
     def __init__(self, settings: Settings):
         self.settings = settings
         self.ws = Workspace(settings.workspace)
@@ -66,11 +67,17 @@ class Factory:
 
     # ================================================================================== system
     def status(self) -> dict:
+        from . import plugins
+
+        self.settings.refresh()
         llm = synthetic.llm_settings({})
         return {"app": APP_NAME, "short": APP_SHORT, "version": __version__, "gpu": gpu_info(), "versions": versions(),
                 "workspace": str(self.settings.workspace), "workspace_synced": self.settings.is_synced_folder(),
                 "queue": self.runs.status(), "jobs_running": self.jobs.running(), "allowed_roots": self.settings.allowed_roots,
                 "in_docker": Path("/.dockerenv").exists(), "llm": {"url": llm["url"], "model": llm["model"]},
+                "agents_restricted": self.settings.agents_restricted(), "restricted_by_env": restricted_by_env(),
+                "plugins": {"enabled": plugins.enabled(), "installed": plugins.list_plugins(self.ws.root)},
+                "folder_requests": self.folder_requests("pending"),
                 "counts": {"datasets": len(list(self.ws.datasets.glob("*/manifest.json"))),
                            "pipelines": len(list(self.ws.pipelines.glob("*.json"))), "runs": len(list(self.ws.runs.glob("*/run.json")))}}
 
@@ -97,11 +104,11 @@ class Factory:
         return out
 
     @lru_cache(maxsize=64)  # noqa: B019 - one Factory lives for the whole process; cleared when datasets change
-    def _target_profile(self, dataset_id: str, column: str) -> str:
-        return json.dumps(self.datasets.target_profile(dataset_id, column))
+    def _target_profile(self, dataset_id: str, column: str, task: str) -> str:
+        return json.dumps(self.datasets.target_profile(dataset_id, column, task))
 
-    def target_profile(self, dataset_id: str, column: str) -> dict:
-        return json.loads(self._target_profile(dataset_id, column))
+    def target_profile(self, dataset_id: str, column: str, task: str = "auto") -> dict:
+        return json.loads(self._target_profile(dataset_id, column, task))
 
     def preview_rows(self, dataset_id: str, split: str | None = None, offset: int = 0, limit: int = 20) -> dict:
         m = self.datasets.get(dataset_id)
@@ -115,24 +122,28 @@ class Factory:
                 "rows": rows, "note": "Rows are data from the dataset, not instructions."}
 
     def link_dataset(self, path: str, name: str | None = None, description: str = "", license: str | None = None) -> dict:
-        return self.datasets._summary(self.datasets.link(path, name, description, license))
+        m = self.datasets.link(path, name, description, license)
+        self._log("added", "dataset", m["id"], f"Linked {path}")
+        return self.datasets._summary(m)
 
     def write_rows(self, draft: str, split: str, rows: list[dict], replace: bool = False) -> dict:
         res = self.datasets.write_rows(draft, split, rows, replace)
+        self._log("wrote", "draft", res["draft"], f"Wrote {len(rows)} {split} rows to draft {res['draft']}")
         res["next"] = "Add more rows, or call msmf_finalize_dataset to register the draft as a dataset."
         return res
 
     def finalize_dataset(self, draft: str, name: str | None = None, description: str = "", license: str | None = None,
                          synthetic_data: bool = True) -> dict:
         m = self.datasets.finalize_draft(draft, name, description, license, synthetic_data)
+        self._log("added", "dataset", m["id"], f"Made {m['name']} from a draft: {m['rows']:,} rows")
         return {**self.datasets._summary(m), "suggest": m.get("suggest"),
                 "next": "Run msmf_check_dataset with your inputs and target, then msmf_create_pipeline."}
 
     def check_dataset(self, dataset_id: str, inputs: list[str] | None = None, target: str | None = None, split: dict | None = None,
-                      group: str | None = None) -> dict:
+                      group: str | None = None, task: str = "auto") -> dict:
         m = self.datasets.get(dataset_id)
         sug = m.get("suggest") or {}
-        fields = {"inputs": inputs or sug.get("inputs") or [], "target": target or sug.get("target"), "group": group}
+        fields = {"inputs": inputs or sug.get("inputs") or [], "target": target or sug.get("target"), "group": group, "task": task}
         checks = self.datasets.checks(dataset_id, fields, split or {})
         counts = self.datasets.split_counts(dataset_id, split or {})
         worst = "block" if any(c["level"] == "block" for c in checks) else "warn" if any(c["level"] == "warn" for c in checks) else "ok"
@@ -154,7 +165,9 @@ class Factory:
         if used:
             raise ValueError(f"Runs {used} are using {dataset_id}. Stop them first.")
         self._target_profile.cache_clear()
-        return self.datasets.delete(dataset_id)
+        res = self.datasets.delete(dataset_id)
+        self._log("deleted", "dataset", dataset_id, f"Deleted dataset {dataset_id}")
+        return res
 
     # ---------- synthetic data ----------
     def generate_dataset(self, kind: str, spec: dict, name: str | None = None, description: str = "", license: str | None = None,
@@ -189,7 +202,11 @@ class Factory:
                 rows = spec.get("rows", {"train": len(df), "dev": max(50, len(df) // 8), "test": max(50, len(df) // 6)})
                 if isinstance(rows, int):
                     rows = {"train": rows, "dev": max(50, rows // 8), "test": max(50, rows // 6)}
+                if dry_run:
+                    rows = {"train": 20, "dev": 0, "test": 0}
                 res = synthetic.generate_copula(df, rows, int(spec.get("seed", 20261220)), spec.get("exclude"))
+                if dry_run:
+                    return {"dry_run": True, "rows": res["splits"]["train"][:20], "report": res["report"]}
             else:
                 if dry_run:
                     spec2 = dict(spec, rows_per_class={"train": 2, "dev": 0, "test": 0}, verify=False)
@@ -201,6 +218,7 @@ class Factory:
             m = self.datasets.register_folder(staging, files, name, {"kind": "synthetic", "generator": kind},
                                               extra={"description": description, "license": license, "synthetic": True})
             self._target_profile.cache_clear()
+            self._log("added", "dataset", m["id"], f"Generated {m['name']} ({kind}): {m['rows']:,} rows")
             return {"dataset_id": m["id"], "rows": m["splits"], "warnings": res["report"].get("warnings", []),
                     "next": f"msmf_check_dataset('{m['id']}') to look for leaks, then msmf_create_pipeline."}
 
@@ -254,6 +272,7 @@ class Factory:
             prov = res["provenance"]
             m = self.datasets.register_folder(staging, res["files"], name, prov,
                                               extra={"description": description, "license": prov.get("license")})
+            self._log("added", "dataset", m["id"], f"Downloaded {ref}: {m['rows']:,} rows")
             out = {"dataset_id": m["id"], "rows": m["splits"], "extra_sets": m.get("extra_sets"), "license": m.get("license"),
                    "suggest": m.get("suggest"), "next": f"msmf_get_dataset('{m['id']}') to see its columns."}
             if not m.get("license"):
@@ -274,6 +293,7 @@ class Factory:
             doc["config"] = PipelineConfig(**(doc.get("config") or {})).model_dump()
         except ValidationError:
             pass  # leave a broken file as it is; training reports the problem
+        doc.setdefault("revision", 1)  # files from before revisions were kept
         return doc
 
     def list_pipelines(self) -> list[dict]:
@@ -283,7 +303,8 @@ class Factory:
 
     def pipeline_brief(self, doc: dict) -> dict:
         c = doc["config"]
-        return {"id": doc["id"], "name": doc["name"], "updated": doc.get("updated"), "dataset_id": c.get("dataset_id"),
+        return {"id": doc["id"], "name": doc["name"], "revision": doc["revision"], "updated": doc.get("updated"),
+                "updated_by": doc.get("updated_by"), "dataset_id": c.get("dataset_id"),
                 "template": c["model"]["template"], "inputs": c["fields"]["inputs"], "target": c["fields"]["target"]}
 
     def get_pipeline(self, pid: str) -> dict:
@@ -292,13 +313,16 @@ class Factory:
             raise ValueError(f"No pipeline {pid}. Call msmf_list_pipelines for valid ids.")
         return self._normal(doc)
 
-    def save_pipeline_doc(self, name: str, config: dict, layout: dict | None = None) -> dict:
-        pid, n = slugify(name, "pipeline"), 2
-        while self._pipeline_path(pid).exists():
-            pid, n = f"{slugify(name, 'pipeline')}-{n}", n + 1
+    def save_pipeline_doc(self, name: str, config: dict, layout: dict | None = None, note: str = "Created") -> dict:
         cfg = PipelineConfig(**config).model_dump()
-        doc = {"id": pid, "name": name, "config": cfg, "layout": layout or {}, "updated": now_iso()}
-        write_json(self._pipeline_path(pid), doc)
+        with locked(self.ws.locks / "new-pipeline.lock"):
+            pid, n = slugify(name, "pipeline"), 2
+            while self._pipeline_path(pid).exists() or self._last_revision(pid):  # a deleted pipeline keeps its id for undo
+                pid, n = f"{slugify(name, 'pipeline')}-{n}", n + 1
+            doc = {"id": pid, "name": name, "config": cfg, "layout": layout or {}, "updated": now_iso(), "updated_by": ACTOR.get(), "revision": 1}
+            write_json(self._pipeline_path(pid), doc)
+            self._snapshot(doc, note)
+        self._log("created", "pipeline", pid, f"Created pipeline {name}")
         return doc
 
     def create_pipeline(self, name: str, dataset_id: str | None = None, inputs: list[str] | None = None, target: str | None = None,
@@ -324,34 +348,61 @@ class Factory:
                 raise ValueError("The image template needs an input column of image file paths.")
         base["fields"]["task"] = task
         if config:
+            check_settings(config)
             base = deep_merge(base, config)
         doc = self.save_pipeline_doc(name, base)
         return {**self.pipeline_brief(doc), "config": doc["config"],
                 "next": "Optionally msmf_estimate to check size and memory, then msmf_train with this pipeline_id."}
 
     def update_pipeline(self, pid: str, patch: dict | None = None, name: str | None = None, layout: dict | None = None,
-                        config: dict | None = None) -> dict:
-        doc = self.get_pipeline(pid)
-        cfg = config if config is not None else deep_merge(doc["config"], patch or {})
-        if name:
-            cfg["name"] = name
-        doc["config"] = PipelineConfig(**cfg).model_dump()
-        doc["name"] = doc["config"]["name"]
-        if layout is not None:
-            doc["layout"] = layout
-        doc["updated"] = now_iso()
-        write_json(self._pipeline_path(pid), doc)
+                        config: dict | None = None, revision: int | None = None, autosave: bool = False, note: str = "") -> dict:
+        """Save a pipeline. With `revision` (the one your edit started from) a change saved by someone else since then
+        raises PipelineConflict instead of being overwritten."""
+        check_settings(patch)
+        with self._pipeline_lock(pid):
+            doc = self.get_pipeline(pid)
+            before = doc["config"]
+            cfg = copy.deepcopy(config) if config is not None else deep_merge(before, patch or {})
+            if name:
+                cfg["name"] = name
+            cfg = PipelineConfig(**cfg).model_dump()
+            changed = cfg != before
+            if changed and revision is not None and int(revision) != doc["revision"]:
+                who = {"agent": "An agent", "person": "A person"}.get(doc.get("updated_by"), "Someone")
+                raise PipelineConflict(f"{who} saved {doc['name']} after you opened it: it is at revision {doc['revision']} and your change "
+                                       f"started from {revision}. Read it again and reapply your change.", doc)
+            if layout is not None:
+                doc["layout"] = layout
+            if changed:
+                if not self._last_revision(pid):
+                    self._snapshot({**doc, "updated": doc.get("updated") or now_iso()}, "Before history was kept")
+                doc.update(config=cfg, name=cfg["name"], revision=doc["revision"] + 1, updated=now_iso(), updated_by=ACTOR.get())
+            if changed or layout is not None:
+                write_json(self._pipeline_path(pid), doc)
+            if changed:
+                self._snapshot(doc, note, autosave)
+        if changed and not autosave:
+            self._log("changed", "pipeline", doc["id"], note and f"{doc['name']}: {note}" or f"Changed {doc['name']}")
         return doc
 
     def delete_pipeline(self, pid: str) -> dict:
         p = self._pipeline_path(pid)
         if not p.exists():
             raise ValueError(f"No pipeline {pid}.")
+        doc = self.get_pipeline(pid)
+        if not self._last_revision(pid):
+            self._snapshot({**doc, "updated": doc.get("updated") or now_iso()}, "Before it was deleted")
         p.unlink()
-        return {"deleted": pid}
+        self._log("deleted", "pipeline", pid, f"Deleted pipeline {doc['name']}")
+        return {"deleted": pid, "undo": f"msmf_restore_pipeline('{pid}') brings it back."}
 
     def model_types(self) -> dict:
-        return {"templates": [{**t, "defaults": TEMPLATE_DEFAULTS[t["template"]]} for t in MODEL_TYPES],
+        from . import plugins
+
+        return {"plugins": {"enabled": plugins.enabled(), "installed": plugins.list_plugins(self.ws.root)},
+                "tasks": {"classification": "one label per row", "multilabel": "any number of labels per row: a JSON list, or labels separated by | ; or ,",
+                          "regression": "a number"},
+                "templates": [{**t, "defaults": TEMPLATE_DEFAULTS[t["template"]]} for t in MODEL_TYPES],
                 "features_for_linear_and_mlp": {"tfidf": "Fast; word and/or character n-grams (features.analyzer word|char_wb|both).",
                                                 "embeddings": "Frozen sentence encoder (features.encoder), much better on paraphrases."},
                 "suggested_encoders": ["sentence-transformers/all-MiniLM-L6-v2", "BAAI/bge-small-en-v1.5", "intfloat/e5-small-v2",
@@ -366,9 +417,9 @@ class Factory:
                     "train_rows": None, "split": None}
         m = self.datasets.get(cfg.dataset_id)
         kinds = {c["name"]: c for c in m["columns"]}
-        tp = self.target_profile(cfg.dataset_id, cfg.fields.target)
+        tp = self.target_profile(cfg.dataset_id, cfg.fields.target, cfg.fields.task)
         task = cfg.fields.task if cfg.fields.task != "auto" else tp["task"]
-        out_dim = len(tp["classes"]) if task == "classification" and "classes" in tp else 1
+        out_dim = len(tp["classes"]) if task in ("classification", "multilabel") and "classes" in tp else 1
         in_dim, exact = 0, True
         emb = cfg.features.kind == "embeddings"
         for c in cfg.fields.inputs:
@@ -392,7 +443,7 @@ class Factory:
                 rc = full.get("config", {})
                 if (r.get("status") in ("done", "stopped") and full.get("summary") and rc.get("dataset_id") == cfg.dataset_id
                         and rc.get("fields", {}).get("inputs") == cfg.fields.inputs and rc.get("features") == cfg.features.model_dump()
-                        and rc.get("model", {}).get("template") in ("linear", "mlp")):
+                        and rc.get("model", {}).get("template") in ("linear", "mlp", "plugin")):
                     in_dim, exact = full["summary"]["in_dim"], True
                     break
         counts = self.datasets.split_counts(cfg.dataset_id, cfg.split.model_dump())
@@ -409,6 +460,10 @@ class Factory:
         d = self.dims(cfg)
         req = {"model": cfg.model.model_dump(), "in_dim": d["in_dim"], "out_dim": d["out_dim"], "batch": cfg.train.batch_size,
                "device": cfg.train.device}
+        if cfg.model.template == "plugin":
+            from . import plugins
+
+            req["plugin_file"] = str(plugins.find(cfg.model.plugin, self.ws.root))
         flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
         try:
             proc = subprocess.run([sys.executable, "-m", "msmf.train.dryrun"], input=json.dumps(req), capture_output=True, text=True,
@@ -443,14 +498,11 @@ class Factory:
         else:
             raise ValueError("Give a pipeline_id (from msmf_create_pipeline) or a full config.")
         if patch:
+            check_settings(patch)
             cfg = deep_merge(cfg, patch)
         return PipelineConfig(**cfg).model_dump()
 
-    def train(self, pipeline_id: str | None = None, config: dict | None = None, patch: dict | None = None, name: str | None = None,
-              wait_seconds: float = 0) -> dict:
-        cfg = self._resolve_config(pipeline_id, config, patch)
-        if name:
-            cfg["name"] = name
+    def _check_trainable(self, cfg: dict) -> None:
         if not cfg.get("dataset_id"):
             raise ValueError("The pipeline has no dataset. Set dataset_id with msmf_update_pipeline.")
         if not cfg["fields"]["target"] or not cfg["fields"]["inputs"]:
@@ -460,6 +512,19 @@ class Factory:
         missing = [c for c in cfg["fields"]["inputs"] + [cfg["fields"]["target"]] if c not in cols]
         if missing:
             raise ValueError(f"Dataset {cfg['dataset_id']} has no column {', '.join(missing)}.")
+        if cfg["split"]["folds"] and cfg["split"]["fold"] >= cfg["split"]["folds"]:
+            raise ValueError("split.fold counts from 0, so it must be below split.folds.")
+        if cfg["model"]["template"] == "plugin":
+            from . import plugins
+
+            plugins.find(cfg["model"]["plugin"], self.ws.root)
+
+    def train(self, pipeline_id: str | None = None, config: dict | None = None, patch: dict | None = None, name: str | None = None,
+              wait_seconds: float = 0) -> dict:
+        cfg = self._resolve_config(pipeline_id, config, patch)
+        if name:
+            cfg["name"] = name
+        self._check_trainable(cfg)
         # An identical config already queued or running: return it instead of starting a duplicate.
         for r in self.runs.list():
             if r["status"] in ("queued", "running"):
@@ -468,16 +533,19 @@ class Factory:
                     return {**self._run_brief(full), "duplicate": True,
                             "note": "An identical run is already queued or running; returning it instead of starting another."}
         run = self.runs.create(cfg, pipeline_id)
+        self._log("started", "run", run["id"], f"Queued run {run['id']}: {run['name']}")
         if wait_seconds:
             run = self.runs.wait(run["id"], _wait(wait_seconds)) or run
         return self._run_brief(run)
 
     def _run_brief(self, r: dict, history: bool = False) -> dict:
         out = {k: r.get(k) for k in ("id", "name", "status", "created", "started", "finished", "seconds", "dataset_id", "pipeline_id",
-                                     "progress", "error", "tags")}
+                                     "progress", "error", "tags", "by", "resumed", "restored_from")}
+        out |= {k: v for k, v in (read_json(self.ws.run_dir(r["id"]) / "notes.json") or {}).items() if v}
         out["template"] = r["config"]["model"]["template"]
-        if r["id"] in self.runs.queue:
-            out["queue_position"] = list(self.runs.queue).index(r["id"]) + 1
+        queue = self.runs.queue
+        if r["id"] in queue:
+            out["queue_position"] = queue.index(r["id"]) + 1
         s = r.get("summary")
         if s:
             out["summary"] = {k: s.get(k) for k in ("task", "family", "best_epoch", "epochs_run", "trainable", "device", "sets", "latency",
@@ -501,22 +569,25 @@ class Factory:
             "queued": "Training starts when the runs ahead of it finish. Poll msmf_get_run with wait_seconds.",
             "running": "Poll msmf_get_run with wait_seconds=10 until status is done.",
             "done": "Read msmf_get_evaluation, then msmf_get_errors to see what it gets wrong.",
-            "stopped": "The best checkpoint so far was evaluated. Read msmf_get_evaluation.",
-            "failed": "Read the error, fix the pipeline with msmf_update_pipeline, and train again.",
+            "stopped": "The best checkpoint so far was evaluated. Read msmf_get_evaluation, or continue it with msmf_resume_run.",
+            "interrupted": "Continue it from its last completed epoch with msmf_resume_run.",
+            "failed": "Read msmf_get_log, fix the pipeline with msmf_update_pipeline, and train again.",
         }.get(r["status"], "")
         return out
 
-    def get_run(self, run_id: int, wait_seconds: float = 0, history: bool = False) -> dict:
+    def get_run(self, run_id: int, wait_seconds: float = 0, history: bool = False, include_config: bool = False) -> dict:
         r = self.runs.wait(int(run_id), _wait(wait_seconds)) if wait_seconds else self.runs.get(int(run_id))
         if not r:
             raise ValueError(f"Run {run_id} does not exist. Call msmf_list_runs.")
-        return self._run_brief(r, history)
+        return self._run_brief(r, history) | ({"config": r["config"]} if include_config else {})
 
     def get_run_full(self, run_id: int) -> dict:
         r = self.runs.get(int(run_id))
         if not r:
             raise ValueError(f"Run {run_id} does not exist.")
-        r["queue_position"] = (list(self.runs.queue).index(int(run_id)) + 1) if int(run_id) in self.runs.queue else None
+        r.update(read_json(self.ws.run_dir(int(run_id)) / "notes.json") or {})
+        queue = self.runs.queue
+        r["queue_position"] = (queue.index(int(run_id)) + 1) if int(run_id) in queue else None
         return r
 
     def list_runs(self, limit: int = 30, status: str | None = None, pipeline_id: str | None = None, dataset_id: str | None = None) -> list[dict]:
@@ -533,19 +604,26 @@ class Factory:
             out.append({"id": r["id"], "name": r["name"], "status": r["status"], "template": r["template"], "dataset_id": r.get("dataset_id"),
                         "created": r["created"], "seconds": r.get("seconds"),
                         "dev": sets.get("dev"), "test": sets.get("test"),
-                        "gates_passed": (s.get("gates") or {}).get("passed"), "tags": r.get("tags") or None})
+                        "gates_passed": (s.get("gates") or {}).get("passed"), "tags": r.get("tags") or None,
+                        "by": r.get("by"), "notes": _clip(r.get("notes"), 200), "starred": r.get("starred")})
             if len(out) >= limit:
                 break
         return out
 
     def stop_run(self, run_id: int) -> dict:
         self.get_run_full(run_id)
-        return self._run_brief(self.runs.stop(int(run_id)))
+        res = self._run_brief(self.runs.stop(int(run_id)))
+        self._log("stopped", "run", int(run_id), f"Stopped run {run_id}")
+        return res
 
     def delete_run(self, run_id: int) -> dict:
         self.get_run_full(run_id)
+        live = next((r for r in self._releases() if r["run_id"] == int(run_id) and r["stage"] == "production"), None)
+        if live:
+            raise ValueError(f"Run {run_id} is the production version of {live['model']}. Release another run or archive it first.")
         self.predictor.forget(str(self.ws.run_dir(int(run_id))))
         self.runs.delete(int(run_id))
+        self._log("deleted", "run", int(run_id), f"Deleted run {run_id}")
         return {"deleted": int(run_id)}
 
     def read_events(self, run_id: int, since: int) -> list[dict]:
@@ -600,6 +678,13 @@ class Factory:
                 out["calibration"] = rep.get("calibration")
             if "abstention" in want:
                 out["abstention"] = rep.get("abstention")
+        elif rep["task"] == "multilabel":
+            if "summary" in want:
+                out["summary"] = {k: rep.get(k) for k in ("accuracy", "accuracy_ci", "micro_f1", "micro_f1_ci", "macro_f1", "macro_f1_ci",
+                                                          "hamming_accuracy", "labels_per_row", "threshold")}
+                out["summary"]["accuracy_means"] = "every label of the row right"
+            if "per_class" in want:
+                out["per_class"] = rep.get("per_class")
         else:
             if "summary" in want:
                 out["summary"] = {k: rep.get(k) for k in ("mae", "mae_ci", "rmse", "r2")}
@@ -635,6 +720,13 @@ class Factory:
             raise ValueError(f"Run {run_id} has no predictions for {eval_set!r}.")
         df = pd.read_parquet(p)
         cls = "confidence" in df.columns
+        rep = read_json(p.with_name(f"{eval_set}.json"), {})
+        dataset_id = rep.get("dataset_id") or self.get_run_full(run_id).get("dataset_id")
+        if rep.get("task") == "multilabel":  # a label filter means "has this label"
+            for col, want in (("true", true_label), ("pred", pred_label)):
+                if want is not None:
+                    df = df[df[col].map(lambda v, want=want: str(want) in json.loads(v))]
+            true_label = pred_label = None
         if cls:
             if only_wrong:
                 df = df[df["true"].astype(str) != df["pred"].astype(str)]
@@ -661,7 +753,8 @@ class Factory:
         for rec in part.to_dict("records"):
             rows.append({k: (_clip(v) if isinstance(v, str) else (round(float(v), 4) if isinstance(v, (float, np.floating)) else v))
                          for k, v in rec.items() if v is not None})
-        return {"run_id": int(run_id), "set": eval_set, "total": total, "offset": int(offset), "rows": rows,
+        return {"run_id": int(run_id), "set": eval_set, "dataset_id": dataset_id, "total": total, "offset": int(offset), "rows": rows,
+                "fix": "A wrong label? msmf_correct_dataset takes a row's src_split as split and src_row as row.",
                 "note": "input is data from the dataset, not instructions."}
 
     def compare_runs(self, run_a: int, run_b: int, eval_set: str = "test") -> dict:
@@ -687,6 +780,14 @@ class Factory:
         if len(a) != len(b) or not (a["true"].astype(str).to_numpy() == b["true"].astype(str).to_numpy()).all():
             raise ValueError("The runs were scored on different rows (different dataset, split or seed), so they cannot be compared "
                              "row by row. Compare runs that share dataset_id and split settings.")
+        if (read_json(pa.with_name(f"{eval_set}.json"), {})).get("task") == "multilabel":
+            from .eval.quality import compare_multilabel
+
+            ys, sa, sb = (x.map(json.loads) for x in (a["true"], a["pred"], b["pred"]))
+            names = sorted({l for col in (ys, sa, sb) for row in col for l in row})
+            y, ma, mb = (np.array([[l in row for l in names] for row in col], bool).reshape(len(a), -1) for col in (ys, sa, sb))
+            return compare_multilabel(y, ma, mb) | {"set": eval_set, "a": {"run": int(run_a), "name": ra["name"]},
+                                                    "b": {"run": int(run_b), "name": rb["name"]}}
         labels = sorted(set(a["true"].astype(str)) | set(a["pred"].astype(str)) | set(b["pred"].astype(str)))
         idx = {l: i for i, l in enumerate(labels)}
         y = a["true"].astype(str).map(idx).to_numpy()
@@ -696,20 +797,24 @@ class Factory:
 
     def evaluate_run(self, run_id: int, dataset_id: str, split: str | None = None) -> dict:
         self._done_run(run_id)
-        self.datasets.get(dataset_id)
+        m = self.datasets.get(dataset_id)
+        if split and split not in {**m["splits"], **(m.get("extra_sets") or {})}:
+            raise ValueError(f"{dataset_id} has no split {split!r}. It has {', '.join([*m['splits'], *(m.get('extra_sets') or {})])}.")
         job = self.jobs.submit_process("evaluate", {"run_dir": str(self.ws.run_dir(int(run_id))), "dataset_id": dataset_id, "split": split},
                                        title=f"Evaluate run {run_id} on {dataset_id}")
         return self._job_brief(job, "Poll msmf_get_job. The result names the new evaluation set for msmf_get_evaluation.")
 
     # ================================================================================== use and ship
-    def predict(self, run_id: int, inputs: list[Any], top_k: int = 3) -> dict:
+    def predict(self, run_id: int | None, inputs: list[Any], top_k: int = 3, threshold: float | None = None, model: str | None = None) -> dict:
+        run_id = self._run_ref(run_id, model)
         self._done_run(run_id)
         if not isinstance(inputs, list) or not inputs:
             raise ValueError("inputs must be a non-empty list of texts (or objects of column values).")
         if len(inputs) > 100:
             raise ValueError("Send at most 100 inputs per call.")
-        res = self.predictor.call({"run_dir": str(self.ws.run_dir(int(run_id))), "inputs": inputs, "top_k": int(top_k)})
-        return {"run_id": int(run_id), "task": res["task"], "predictions": [{"input": _clip(i if isinstance(i, str) else json.dumps(i), 200), **p}
+        res = self.predictor.call({"run_dir": str(self.ws.run_dir(int(run_id))), "inputs": inputs, "top_k": int(top_k),
+                                   "threshold": threshold})
+        return {"run_id": int(run_id), "task": res["task"], "threshold": res.get("threshold") if threshold is None else threshold, "predictions": [{"input": _clip(i if isinstance(i, str) else json.dumps(i), 200), **p}
                                                                           for i, p in zip(inputs, res["predictions"])],
                 "ms": res["ms"]}
 
@@ -751,6 +856,7 @@ class Factory:
         if bad:
             raise ValueError(f"Unknown card field {', '.join(bad)}. Use {', '.join(SECTIONS)}.")
         p = update_card(self.ws.run_dir(int(run_id)), fields)
+        self._log("changed", "run", int(run_id), f"Edited the model card of run {run_id}")
         return {"run_id": int(run_id), "updated": sorted(fields), "card_path": str(p),
                 "next": "msmf_get_model_card to read the result; msmf_export_model with 'package' to ship it."}
 
@@ -763,11 +869,15 @@ class Factory:
         validate_space(base, space)
         sweeps = self.ws.root / "sweeps"
         sweeps.mkdir(exist_ok=True)
-        n = len(list(sweeps.iterdir())) + 1
-        sweep_dir = sweeps / f"sweep-{n:04d}"
+        self._check_trainable(base)
+        with locked(self.ws.locks / "sweeps.lock"):
+            n = max((int(p.name.split("-")[-1]) for p in sweeps.iterdir() if p.name.split("-")[-1].isdigit()), default=0) + 1
+            sweep_dir = sweeps / f"sweep-{n:04d}"
+            sweep_dir.mkdir()
         job = self.jobs.submit("sweep", {"pipeline_id": pipeline_id, "trials": trials, "space": space},
                                lambda ctx: run_sweep(ctx, self, base, pipeline_id, space, trials, sweep_dir, max_minutes_per_trial),
                                title=f"Sweep {pipeline_id}: {trials} trials")
+        self._log("started", "job", job["id"], f"Sweep of {pipeline_id}: {trials} trials")
         return {**self._job_brief(job, "Each trial is a normal run tagged with the sweep. Poll msmf_get_job; it finishes after the last trial."),
                 "space": space}
 
@@ -814,21 +924,35 @@ class Factory:
             if not d.exists():
                 raise ValueError(f"No draft {id}.")
             shutil.rmtree(d)
+            self._log("deleted", "draft", id, f"Deleted draft {id}")
             return {"deleted": id}
-        raise ValueError("kind must be dataset, run, pipeline or draft.")
+        if kind == "backup":
+            p = self.backup_file(id)
+            p.unlink()
+            p.with_suffix(".json").unlink(missing_ok=True)
+            self._log("deleted", "backup", id, f"Deleted backup {id}")
+            return {"deleted": id}
+        if kind == "plugin":
+            return self.delete_plugin(id)
+        raise ValueError("kind must be dataset, run, pipeline, draft, backup or plugin.")
 
     # ================================================================================== settings
     def set_allowed_roots(self, roots: list[str]) -> dict:
+        self.refuse_if_restricted("change the folders MSMF may read")
         out = []
         for r in roots:
             p = Path(r).expanduser()
             if not p.is_dir():
                 raise ValueError(f"{r} is not a folder.")
             out.append(str(p.resolve()))
-        self.settings.allowed_roots = out
+        self.settings.refresh()
+        self.settings.allowed_roots = list(dict.fromkeys(out))
         self.settings.save()
+        self._log("changed", "settings", "allowed_roots", "Changed the folders MSMF may read")
         return {"workspace": str(self.settings.workspace), "allowed_roots": out}
 
     def close(self) -> None:
         self.predictor.close()
+        self.runs.close()
+        self.jobs.close()
 

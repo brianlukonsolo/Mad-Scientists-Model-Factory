@@ -118,10 +118,25 @@ def evaluate_gates(gates: list[dict], reports: dict[str, dict], latency: dict | 
 def run_golden(cases: list[dict], predict_fn, task: str, tolerance: float = 0.0) -> dict:
     if not cases:
         return {}
-    preds = predict_fn([c["input"] for c in cases])
+    try:
+        preds = predict_fn([c["input"] for c in cases])
+    except Exception:  # noqa: BLE001 - one bad case must not hide the others, or fail the run
+        preds = []
+        for c in cases:
+            try:
+                preds.append(predict_fn([c["input"]])[0])
+            except Exception as e:  # noqa: BLE001
+                preds.append({"error": str(e)})
     out = []
     for c, p in zip(cases, preds):
-        if task == "classification":
+        if p.get("error"):
+            out.append({"input": c["input"], "expected": c["expected"], "got": None, "passed": False, "note": c.get("note", ""), "error": p["error"]})
+        elif task == "multilabel":
+            from ..data.io import parse_labels
+
+            out.append({"input": c["input"], "expected": c["expected"], "got": p["labels"], "confidence": p.get("confidence"),
+                        "passed": parse_labels(c["expected"]) == p["labels"], "note": c.get("note", "")})
+        elif task == "classification":
             got = p["label"]
             passed = str(got) == str(c["expected"])
             out.append({"input": c["input"], "expected": c["expected"], "got": got, "confidence": p.get("confidence"),
@@ -129,8 +144,12 @@ def run_golden(cases: list[dict], predict_fn, task: str, tolerance: float = 0.0)
         else:
             got = p["value"]
             tol = float(c.get("tolerance", tolerance) or 0)
-            passed = abs(got - float(c["expected"])) <= tol
-            out.append({"input": c["input"], "expected": c["expected"], "got": got, "passed": passed, "note": c.get("note", "")})
+            try:
+                passed = abs(got - float(c["expected"])) <= tol
+            except (TypeError, ValueError):
+                passed = False
+            out.append({"input": c["input"], "expected": c["expected"], "got": got, "tolerance": tol, "passed": passed,
+                        "note": c.get("note", "")})
     n_pass = sum(r["passed"] for r in out)
     return {"n": len(out), "passed": n_pass, "pass_rate": n_pass / len(out), "cases": out}
 
@@ -164,6 +183,38 @@ def compare_predictions(y: np.ndarray, pred_a: np.ndarray, pred_b: np.ndarray, l
             "macro_f1": {"a": f1a, "b": f1b, "diff": f1b - f1a, "ci95": [float(lo), float(hi)]},
             "mcnemar": {"only_a_right": only_a, "only_b_right": only_b, "p_value": p},
             "verdict": f"{verdict} on macro F1 (95% paired bootstrap interval {lo * 100:+.1f} to {hi * 100:+.1f} points)"}
+
+
+def compare_multilabel(y: np.ndarray, pred_a: np.ndarray, pred_b: np.ndarray, draws: int = 5000, seed: int = 0) -> dict[str, Any]:
+    """Paired bootstrap on exact-match accuracy and micro F1 for 0/1 label matrices."""
+    from scipy import stats
+
+    def micro(p):
+        return np.stack([(p & y).sum(1), (p & ~y).sum(1), (~p & y).sum(1)], axis=1).astype(float)  # tp, fp, fn per row
+
+    def f1(c):
+        return 2 * c[0] / max(2 * c[0] + c[1] + c[2], 1e-9)
+
+    y, pred_a, pred_b = y.astype(bool), pred_a.astype(bool), pred_b.astype(bool)
+    n = len(y)
+    a_ok, b_ok = (pred_a == y).all(1), (pred_b == y).all(1)
+    ca, cb = micro(pred_a), micro(pred_b)
+    rng = np.random.default_rng(seed)
+    d_acc, d_f1 = np.empty(draws), np.empty(draws)
+    for i in range(draws):
+        idx = rng.integers(0, n, n)
+        d_acc[i] = b_ok[idx].mean() - a_ok[idx].mean()
+        d_f1[i] = f1(cb[idx].sum(0)) - f1(ca[idx].sum(0))
+    only_a, only_b = int((a_ok & ~b_ok).sum()), int((~a_ok & b_ok).sum())
+    lo, hi = np.percentile(d_f1, [2.5, 97.5])
+    fa, fb = float(f1(ca.sum(0))), float(f1(cb.sum(0)))
+    verdict = "B is better" if lo > 0 else "A is better" if hi < 0 else "no clear difference"
+    return {"n": n, "accuracy": {"a": float(a_ok.mean()), "b": float(b_ok.mean()), "diff": float(b_ok.mean() - a_ok.mean()),
+                                 "ci95": [float(x) for x in np.percentile(d_acc, [2.5, 97.5])]},
+            "micro_f1": {"a": fa, "b": fb, "diff": fb - fa, "ci95": [float(lo), float(hi)]},
+            "mcnemar": {"only_a_right": only_a, "only_b_right": only_b,
+                        "p_value": float(stats.binomtest(only_b, only_a + only_b, 0.5).pvalue) if only_a + only_b else 1.0},
+            "verdict": f"{verdict} on micro F1 (95% paired bootstrap interval {lo * 100:+.1f} to {hi * 100:+.1f} points)"}
 
 
 def finite(v: Any) -> Any:
