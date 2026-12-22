@@ -264,6 +264,13 @@ class Workbench:
         self._log("changed", "settings", "agents", "Restricted agents" if on else "Gave agents the same rights as people")
         return {"agents_restricted": self.settings.agents_restricted()}
 
+    # ---------- speech ----------
+    def voices(self) -> dict:
+        return self.speaker.info()
+
+    def speech(self, text: str, voice: str | None = None, speed: float = 1.0) -> Path:
+        return self.speaker.speak(text, voice, speed)
+
     # ---------- course ----------
     def course(self, lesson: str | None = None) -> dict:
         from . import course

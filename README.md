@@ -36,7 +36,7 @@ Get data ➜ check it ➜ pick a model ➜ press **Run pipeline** ➜ read the r
 ![PyTorch](https://img.shields.io/badge/PyTorch-2.11-EE4C2C?logo=pytorch&logoColor=white)
 ![CUDA](https://img.shields.io/badge/CUDA-12.8-76B900?logo=nvidia&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![MCP](https://img.shields.io/badge/MCP-64%20tools-7A5AF8)
+![MCP](https://img.shields.io/badge/MCP-66%20tools-7A5AF8)
 ![ONNX](https://img.shields.io/badge/exports-ONNX%20%2B%20INT8-005CED?logo=onnx&logoColor=white)
 ![Version](https://img.shields.io/badge/version-0.4.0-E8772E)
 ![Local only](https://img.shields.io/badge/data-stays%20on%20your%20machine-0B6E62)
@@ -160,10 +160,21 @@ Press **Learn**, right beside the logo. It opens a course of **48 short lessons*
 |---|---|
 | 🔣 **No maths needed** | Every equation comes in symbols, in plain algebra and in words, with a worked example. Point at any symbol to see what it means. |
 | 🔦 **Guided learning** | Optional. Lessons take you into the real app. The one thing to click or type into stays sharp with a ring round it, the rest of the screen is blurred, and a card beside it says exactly what to do. |
+| 🔊 **Read aloud** | Every guided tooltip is spoken, from the first step. Turn it off with **Voice on** right on the card. **Listen to this lesson** reads a whole lesson and marks the part it is reading. |
 | 🛡️ **You cannot go wrong** | Only the highlighted control works. Stray clicks, letters in a number box and wrong values are stopped, with the reason. Stuck? Press **Do it for me**. |
 | 🧪 **A practice project** | 1,760 made-up customer messages that train in seconds. Your own pipelines are left alone. |
 | 🎛️ **Diagrams you can move** | Walk down a loss curve, overfit a line, slide a filter, change a threshold. |
 | ⚗️ **Progress** | Finished lessons fill the flask. It is kept in your browser. |
+
+### 🔊 The voices
+
+MSMF speaks with **[Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)**: 28 English voices, American and British, women and men. Click the voice's name (such as **Heart, 1× speed**) to pick another and to set the speed from **0.5×** to **2×**. Your choice is remembered in this browser.
+
+- 🏠 **Private and offline.** The voices are part of the Docker image, and nothing you hear leaves your computer.
+- ⚡ **Out of the way of training.** They run on the processor, never on the graphics card, and take under 1 GB of memory once used.
+- 🤖 **Agents have them too:** `msmf_speak` and `msmf_list_voices`.
+
+Kokoro is Apache 2.0. The step from letters to sounds uses espeak-ng and phonemizer, which are GPL 3: remember that if you ever share the Docker image.
 
 Agents read the same lessons with `msmf_course`, and can open the practice project with `msmf_start_practice`. To change or add a lesson, edit the Markdown in `msmf/course/lessons`; the notation is explained in `msmf/course/__init__.py`.
 
@@ -447,6 +458,7 @@ All optional, in `.env`:
 | 📁 Your data | `MSMF_DATA_DIR` ➜ `/data` | Read only, never modified |
 | 🗄️ Workspace | Docker volume `msmf_workspace` ➜ `/workspace` | Datasets, pipelines, runs, jobs and exports. Lives inside Docker, outside OneDrive. |
 | 🤗 Pretrained models | Docker volume `msmf_models` ➜ `/models` | Hugging Face and torchvision downloads, reused across runs |
+| 🔊 Speech | `/workspace/speech` | Sentences already spoken, at most 300 MB. Safe to delete, never in backups. |
 | ⚙️ Allowed folders | `/workspace/settings.json` | Edited from the Data source block |
 
 Each run gets its own folder, `/workspace/runs/00001`:
@@ -513,6 +525,7 @@ flowchart LR
 | 🏋️ MSMF stops while a run is training | The run is marked **Interrupted**. **Resume** carries on from its last finished epoch. |
 | 📄 A file in the workspace is damaged | It is set aside as `*.damaged-…`, never deleted, and the spare copy or the pipeline's history is used instead. |
 | 🧩 One panel of the page fails | Only that panel shows an error, with a button to try again. The rest keeps working. |
+| 🔊 The voice fails | The guide goes on without it, says why on the card, and tries again at the next step. |
 | 🎓 The practice project is changed or deleted | The guide notices, and one button puts it right. |
 | 🐳 Docker restarts | MSMF comes back by itself. To keep it off, run `docker compose stop`. |
 
@@ -574,7 +587,7 @@ It downloads PyTorch with CUDA once. Later builds reuse that layer, so they're q
 | ✅ | **M5 Text models** | Sentence embeddings, character n-grams, Text CNN, transformer fine-tuning |
 | ✅ | **M6 Extend** | Sweeps, image classification, synthetic data, public downloads |
 | ✅ | **M7 Agents** | MCP server, background jobs, guide, resources and prompts, a default BOTIS service |
-| ✅ | **M8 Together** | Same abilities for people and agents (64 tools), live shared editing, history, resume, multi-label, repeats, releases, backups, plugins |
+| ✅ | **M8 Together** | Same abilities for people and agents (66 tools), live shared editing, history, resume, multi-label, repeats, releases, backups, plugins |
 | 🔜 | **Later** | Object detection, segmentation, audio, LLM fine-tuning |
 
 The full plan, with every decision and its reason, is in 📘 [PLAN.md](PLAN.md). The six original design mockups are in 🎨 [mockups/](mockups/).
@@ -595,7 +608,7 @@ Mad-Scientists-Model-Factory/
 ├── msmf/                      🐍 back end
 │   ├── api/app.py             ⚡ HTTP + WebSocket API, mounts /mcp, serves the front end
 │   ├── course/                🎓 the Learn course: lessons in Markdown, the maths reader, the practice project
-│   ├── mcp_server.py          🤖 the 64 MCP tools, resources and prompts
+│   ├── mcp_server.py          🤖 the 66 MCP tools, resources and prompts
 │   ├── mcp_service.py         🔌 the MCP server on its own (python -m msmf mcp)
 │   ├── requirements*.txt      📋 what to install: PyTorch first, then the rest
 │   ├── service.py             🏭 the Factory: one API for the canvas and agents

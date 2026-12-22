@@ -2,11 +2,11 @@
 
 # 🤖 MSMF for AI agents
 
-**Everything an AI agent needs to make, test, evaluate, document and ship a model, as 64 MCP tools.**
+**Everything an AI agent needs to make, test, evaluate, document and ship a model, as 66 MCP tools.**
 
 ![MCP](https://img.shields.io/badge/MCP-Streamable%20HTTP-7A5AF8)
 ![Protocol](https://img.shields.io/badge/protocol-2025--06--18-0B6E62)
-![Tools](https://img.shields.io/badge/tools-64-E8772E)
+![Tools](https://img.shields.io/badge/tools-66-E8772E)
 ![Local](https://img.shields.io/badge/listens%20on-127.0.0.1-2E7CF6)
 
 </div>
@@ -91,7 +91,7 @@ The server teaches itself: call **`msmf_guide`** first. Topics: `workflow`, `dat
 | 📦 **Ship** | `msmf_export_model` · `msmf_list_run_files` · `msmf_read_run_file` · `msmf_release_model` · `msmf_list_releases` · `msmf_rollback_model` |
 | ⏱️ **Jobs** | `msmf_get_job` · `msmf_list_jobs` · `msmf_cancel_job` |
 | 💾 **Back up** | `msmf_backup_workspace` · `msmf_list_backups` · `msmf_restore_backup` |
-| 🧭 **Orientation** | `msmf_guide` · `msmf_course` (48 machine learning lessons) · `msmf_start_practice` (a small project to try things on; with `lesson` it is set up for that lesson, and repaired if it is damaged) · `msmf_status` · `msmf_activity` (what people and agents did) |
+| 🧭 **Orientation** | `msmf_guide` · `msmf_course` (48 machine learning lessons) · `msmf_start_practice` (a small project to try things on; with `lesson` it is set up for that lesson, and repaired if it is damaged) · `msmf_speak` and `msmf_list_voices` (text to speech with 28 Kokoro voices) · `msmf_status` · `msmf_activity` (what people and agents did) |
 | 🗑️ **Delete** | `msmf_delete` (needs `confirm=true`; cannot be undone) |
 
 Every tool carries MCP annotations: 📖 read-only, ✏️ writes, 🌍 reaches the internet (search, download), 💣 destructive (`msmf_delete` only).

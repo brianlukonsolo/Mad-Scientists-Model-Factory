@@ -32,7 +32,8 @@ import re
 import zlib
 from pathlib import Path
 
-from .maths import parse_math, symbol_line
+from ..speech import plain
+from .maths import parse_math, spoken, symbol_line
 
 FOLDER = Path(__file__).parent / "lessons"
 DEMOS = ("neuron", "descent", "softmax", "activation", "size", "overfit", "threshold", "embedding", "convolution", "attention", "schedule",
@@ -153,8 +154,32 @@ def _lesson(text: str, part: dict) -> dict:
     for src in re.findall(r"\$([^$\n]+)\$", body):
         maths[src], _, gone = parse_math(src, own)
         missing += [f"${src}$: {x}" for x in gone]
+    for b in blocks:
+        b["say"] = _say(b, maths)
     return {"id": id, "title": title, "minutes": int(minutes), "summary": summary.strip(), "part": part["id"], "blocks": blocks, "math": maths,
             "guided": any(b["type"] == "try" for b in blocks), "missing": missing, "markdown": f"# {title}\n\n{summary}\n{body}".strip()}
+
+
+def _say(b: dict, maths: dict) -> str:
+    """What to read aloud for a block: the words around the pictures, and an equation the way a teacher would say it."""
+
+    def words(text: str) -> str:
+        return plain(re.sub(r"\$([^$\n]+)\$", lambda m: spoken(maths[m[1]]), text))
+
+    match b["type"]:
+        case "text":
+            return words(b["text"])
+        case "eq":
+            return plain("\n\n".join(x for x in (f"{b['name']}.", b["words"], f"For example. {b['example']}" if b["example"] else "") if x))
+        case "key":
+            return "Remember. " + words(b["text"])
+        case "quiz":
+            options = " ".join(f"{i}: {o.rstrip('.')}." for i, o in enumerate(b["options"], 1))
+            return plain(f"Check yourself. {b['question']} {options}")
+        case "demo":
+            return plain(f"There is a picture here that you can play with. {b['caption']}")
+        case _:
+            return "Now try it in the app."
 
 
 @functools.lru_cache(maxsize=1)

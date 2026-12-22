@@ -11,6 +11,8 @@ PAIRS: dict[str, tuple[list[str], list[str]]] = {
     "read the guide": (["msmf_guide"], ["GET /api/guide"]),
     "take the course": (["msmf_course"], ["GET /api/course", "GET /api/course/{lesson}"]),
     "start the practice project": (["msmf_start_practice"], ["POST /api/course/practice"]),
+    "read text aloud": (["msmf_speak"], ["POST /api/speech"]),
+    "list voices": (["msmf_list_voices"], ["GET /api/speech/voices"]),
     "see system status": (["msmf_status"], ["GET /api/system"]),
     "see who did what": (["msmf_activity"], ["GET /api/activity"]),
     "browse data folders": (["msmf_browse_files"], ["GET /api/fs/browse"]),

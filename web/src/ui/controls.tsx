@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { tipAloud } from "../learn/aloud";
 
 export function Stepper({ value, min, max, onChange, size = "lg", label }: {
   value: number; min: number; max: number; onChange: (v: number) => void; size?: "lg" | "sm"; label: string;
@@ -51,6 +52,7 @@ export function NumberInput({ value, onChange, min, max, step, width, ariaLabel,
   useEffect(() => { setText(String(value)); setWhy(null); }, [value]);
   useEffect(() => {
     if (!why) return;
+    tipAloud(why);
     const t = window.setTimeout(() => setWhy(null), 5000);
     return () => window.clearTimeout(t);
   }, [why]);

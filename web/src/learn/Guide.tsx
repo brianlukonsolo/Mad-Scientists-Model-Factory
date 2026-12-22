@@ -2,7 +2,9 @@ import { useReactFlow } from "@xyflow/react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Step } from "../api";
 import { useStore } from "../store";
+import { sentences, useSpeech } from "../speech";
 import { Markdown } from "../ui/Markdown";
+import { VoiceChoice, VoiceSwitch } from "../ui/Voice";
 import { useLearn, type Guide as GuideState } from "./state";
 import { blank, equal, isNumber, parse, sense, typed, wrong, type Memory, type View } from "./steps";
 import { around, blockOf, findControl, findPart, pressEnter, setValue, tabOf, travel, valueOf, visible } from "./target";
@@ -212,7 +214,7 @@ function Strip({ g }: { g: GuideState }) {
       const t = e.target as Node;
       if (inCard(t)) {
         // The card is not outside a menu, and pressing its buttons must not end the typing.
-        if (e.type === "mousedown" || e.type === "pointerdown") { e.stopImmediatePropagation(); if (e.type === "mousedown") e.preventDefault(); }
+        if (e.type === "mousedown" || e.type === "pointerdown") { e.stopImmediatePropagation(); if (e.type === "mousedown" && !(t instanceof Element && t.closest("select, input"))) e.preventDefault(); }
         return;
       }
       const el = control();
@@ -237,7 +239,7 @@ function Strip({ g }: { g: GuideState }) {
       }
       stop(e);
     };
-    const focusable = () => [control(), ...(card.current?.querySelectorAll<HTMLElement>("button:not(:disabled), summary") ?? [])].filter((e): e is HTMLElement => !!e && !(e as HTMLButtonElement).disabled);
+    const focusable = () => [control(), ...(card.current?.querySelectorAll<HTMLElement>("button:not(:disabled), select, input") ?? [])].filter((e): e is HTMLElement => !!e && !(e as HTMLButtonElement).disabled);
     const key = (e: KeyboardEvent) => {
       if (acting.current) return;
       const combo = e.ctrlKey || e.metaKey || e.altKey;
@@ -296,11 +298,34 @@ function Strip({ g }: { g: GuideState }) {
   const lead = ask(step, view, phase === "do" ? findControl(step) : el);
   const box = phase === "do" && typed(el) ? el : null;
   const forward = phase === "look" || phase === "done" || (phase === "do" && !!ready);
+  // ---------- read the card aloud ----------
+  const on = useSpeech((s) => s.on);
+  const speaking = useSpeech((s) => s.status === "loading" || s.status === "playing");
+  const aloud = { offline: null, away: "The practice project is not open any more. Open it again to carry on with this step.", go: lead, look: step.text, do: `${step.text} ${lead ?? ""}`,
+    wait: note, done: early ? `${step.text} This is already done.` : last ? "Done." : null, failed: note, missing: "The part this step needs is not on the screen. Put the project right, or go back a step." }[phase] ?? null;
+  const words = useRef(aloud);
+  words.current = aloud;
+  const said = useRef("");
+  const read = useCallback(() => { if (words.current) useSpeech.getState().say("guide", sentences(words.current)); }, []);
+  const moment = `${g.at} ${phase} ${early}`, whole = lead !== null || (phase !== "do" && phase !== "go");
+  useEffect(() => {
+    if (!on) { said.current = ""; return; }
+    if (said.current === moment || !words.current) return;
+    const t = window.setTimeout(() => { said.current = moment; read(); }, phase === "wait" ? 1300 : whole ? 200 : 1500); // a control's name, or what is being waited for, may come a moment later
+    return () => window.clearTimeout(t);
+  }, [on, moment, whole, phase, read]);
+  useEffect(() => () => useSpeech.getState().stop(), []);
   const retry = () => { memory.current = blank(); goTo(g.at); };
   const go = (at: number) => { tidy(); goTo(at); };
   const skip = phase === "missing" || phase === "failed" || ((kind === "run" || kind === "job") && (phase === "do" || phase === "wait"));
   // Say early that a number is going the wrong way, but not while it could still become the right one.
   const drift = box && kind === "set" && !ready && isNumber(want) && valueOf(box) && valueOf(box) !== memory.current.first && !want.startsWith(valueOf(box).trim()) ? `This step needs ${want}.` : null;
+  const notice = phase === "done" ? null : no ?? drift;
+  useEffect(() => {
+    if (!notice || !on) return;
+    const t = window.setTimeout(() => useSpeech.getState().say("notice", [notice]), no ? 0 : 900);
+    return () => window.clearTimeout(t);
+  }, [notice, no, on]);
   const button = (label: string, onClick: () => void, main = false, disabled = false) => <button className={`btn sm ${main ? "primary" : ""}`} data-main={main || undefined} disabled={disabled || fixing} onClick={onClick}>{label}</button>;
   return (
     <>
@@ -336,6 +361,11 @@ function Strip({ g }: { g: GuideState }) {
           {phase === "away" && button("Open the practice project", () => void repair(), true)}
           {forward && button(last ? "Finish" : "Next", () => (phase === "do" ? commit() : next()), true)}
         </footer>
+        <div className="spot-voice">
+          <VoiceSwitch />
+          {on && aloud && <button type="button" className="linkbtn" disabled={speaking} onClick={read}>Say it again</button>}
+          {on && <VoiceChoice />}
+        </div>
       </section>
     </>
   );

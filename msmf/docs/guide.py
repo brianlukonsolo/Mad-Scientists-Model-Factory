@@ -10,6 +10,7 @@ Every step is a tool call. Slow steps start a job or a run and return its id; po
 `wait_seconds` (up to 10) instead of calling in a tight loop.
 
 To teach a person, or to look up an idea, read `msmf_course()`. To try tools without touching anyone's work, call `msmf_start_practice()`; with `lesson` it is set up for that lesson's steps.
+`msmf_speak(text)` reads text aloud into a WAV file.
 
 1. **Get data**
    - Real files on disk: `msmf_link_dataset(path)` (CSV, TSV, JSONL, JSON, Parquet, or image folders).

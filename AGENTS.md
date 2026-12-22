@@ -37,6 +37,7 @@ Run `docker system prune -f` (never with `-a` or `--volumes`) after heavy Docker
 * Agents have the same rights as people by default; MSMF is built for them first. Don't add approvals that only people can give. The one exception is the optional **Restrict agents** switch: guard folder and plugin changes with `refuse_if_restricted`, and never let an agent flip it.
 * The API process never runs plugin code. Only the training, Check shapes and prediction processes do.
 * The Learn course lives in `msmf/course`. Its guided steps look like `- [go=node:trainer; at=Learning rate; do=set:train.lr=0.01] text`: where to go, the control by the words on the screen, and one single action that the guide can check (the full notation is in `msmf/course/__init__.py`). When you rename a control, change the lessons too: `tests/test_course.py` tells you which. Every symbol in an equation needs an explanation, and the same test checks that.
+* Everything in a lesson is also read aloud. A new block type needs its words in `_say` (`msmf/course/__init__.py`), and a new sign or abbreviation may need a line in `msmf/speech.py`; `tests/test_speech.py` finds signs that no voice can read.
 * Read and write workspace JSON with `read_json` and `write_json` from `msmf/store.py`. They survive a damaged or half-written file; `tests/test_recovery.py` checks it.
 * When tools are added, renamed or change arguments, update `msmf/docs/guide.py`, [docs/MCP.md](docs/MCP.md) and the README tool table. Then copy the `msmf` folder into BOTIS (`lib/msmf/msmf`); BOTIS discovers the tools live.
 

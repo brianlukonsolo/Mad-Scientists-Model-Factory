@@ -489,7 +489,7 @@ Each milestone ends with something usable.
 
 ### Status on 2026-12-22, version 0.4.0
 
-- **Same abilities on both sides.** 64 MCP tools, each paired with a REST route that the canvas calls. `msmf/capabilities.py` is the list
+- **Same abilities on both sides.** 66 MCP tools, each paired with a REST route that the canvas calls. `msmf/capabilities.py` is the list
   and `tests/test_parity.py` enforces it. Agents may open folders and write plugin code; an optional
   restriction, off by default, takes both away.
 - **Working together.** Revisions, history with restore, a three-way merge on the canvas, an activity log that tells people from agents,
@@ -533,3 +533,9 @@ Each milestone ends with something usable.
 - **One checkable action per step.** The guide knows the exact control and the wanted value, so it can light it up, refuse anything else, do it for the person, and tell when it is done.
 - **A guard, not disabled buttons.** Events are stopped at the window before the app sees them, so the app needs no guided-mode code. It is lifted while a save conflict is open.
 - **Nothing is thrown away.** Damaged files are set aside and replaced from a spare or from history. Unsaved edits wait in the browser and are merged when the server is back.
+
+### Reading aloud (2026-12-22)
+
+- **Kokoro inside MSMF, on the processor.** The full ONNX model makes about ten seconds of speech in two, so it needs no second service and never takes memory from training. The files are pinned by revision and checksum in `msmf/voice_files.py`, baked into the image, and downloaded on first use where the image has none (BOTIS).
+- **Words first.** `msmf/speech.py` turns Markdown, numbers, signs and formulas into words before anything is spoken, and a test reads all 48 lessons for signs that no voice can say.
+- **Speed belongs to the player.** The browser changes the pace and keeps the pitch, so a new speed is heard at once and nothing is made twice.

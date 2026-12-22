@@ -168,12 +168,14 @@ export interface MathNode {
   lo?: MathNode | null; hi?: MathNode | null; tip?: { name: string; text: string } | null;
 }
 export interface Step { text: string; go: string | null; at: string | null; do: string | null; wait: string | null }
-export type LessonBlock =
+export type LessonBlock = (
   | { type: "text" | "key"; text: string }
   | { type: "eq"; name: string; math: MathNode; plain: string; words: string; example: string; symbols: { math: MathNode; name: string; text: string }[] }
   | { type: "try"; steps: Step[]; setup: Record<string, unknown>; needs_run: boolean }
   | { type: "quiz"; question: string; options: string[]; answer: number; why: string }
-  | { type: "demo"; demo: string; caption: string };
+  | { type: "demo"; demo: string; caption: string }
+) & { /** The block in words, for reading aloud. */ say: string };
+export interface VoiceInfo { id: string; name: string; group: string }
 export interface LessonBrief { id: string; title: string; minutes: number; summary: string; guided: boolean }
 export interface Lesson extends LessonBrief { part: string; blocks: LessonBlock[]; math: Record<string, MathNode> }
 export interface Outline { parts: { id: string; title: string; colour: string; summary: string; lessons: LessonBrief[] }[]; lessons: number; minutes: number }
@@ -231,6 +233,7 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     throw new ApiError(msg, r.status, current);
   }
   const type = r.headers.get("content-type") ?? "";
+  if (type.startsWith("audio/")) return r.blob() as Promise<T>;
   return (type.includes("application/json") ? r.json() : r.text()) as Promise<T>;
 }
 
@@ -293,6 +296,8 @@ export const api = {
     req<{ predictions: { label?: string; labels?: string[]; clarify?: boolean; value?: number; confidence?: number; top?: { label: string; p: number }[] }[] }>("POST", `/api/runs/${id}/predict`, { inputs, top_k, threshold }),
   sweep: (pid: string, trials: number, space?: Record<string, SpaceItem>, max_minutes_per_trial?: number) =>
     req<JobRef>("POST", `/api/pipelines/${pid}/sweep`, { trials, space, max_minutes_per_trial }),
+  voices: () => req<{ voices: VoiceInfo[]; default: string; ready: boolean }>("GET", "/api/speech/voices"),
+  speak: (text: string, voice: string) => req<Blob>("POST", "/api/speech", { text, voice }),
   course: () => req<Outline>("GET", "/api/course"),
   lesson: (id: string) => req<Lesson>("GET", `/api/course/${id}`),
   practice: (lesson: string, step: number) => req<{ id: string; dataset_id: string; created: boolean; run: number | null }>("POST", `/api/course/practice?lesson=${encodeURIComponent(lesson)}&step=${step}`),

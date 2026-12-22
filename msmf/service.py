@@ -27,6 +27,7 @@ from .jobs import JobManager
 from .models.builder import estimate as estimate_model
 from .models.spec import MODEL_TYPES, TEMPLATE_DEFAULTS, PipelineConfig, check_settings
 from .serve.predictor import PredictorClient
+from .speech import Speaker
 from .store import ACTOR, Workspace, damaged_copies, locked, now_iso, read_json, set_aside, slugify, write_json
 from .system import gpu_info, versions
 from .train.queue import RunManager
@@ -75,6 +76,7 @@ class Factory(Workbench):
         self.runs = RunManager(self.ws)
         self.jobs = JobManager(self.ws)
         self.predictor = PredictorClient()
+        self.speaker = Speaker(self.ws.root / "speech")
         self._lock = threading.Lock()
 
     # ================================================================================== system

@@ -9,6 +9,11 @@ RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 COPY web/ ./
 RUN npm run typecheck && npm run build
 
+# ---------- The Kokoro voices, 340 MB: a layer of its own, so that they are fetched once ----------
+FROM python:3.12-slim AS voices
+COPY msmf/voice_files.py /voice_files.py
+RUN python /voice_files.py /opt/kokoro
+
 # ---------- 2. Python with PyTorch for CUDA 12.8 ----------
 FROM python:3.12-slim AS app
 COPY --from=ghcr.io/astral-sh/uv:0.9 /uv /usr/local/bin/uv
@@ -35,6 +40,8 @@ WORKDIR /app
 COPY msmf/requirements-torch.txt msmf/requirements-torch.txt
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv pip install --system -r msmf/requirements-torch.txt
+
+COPY --from=voices /opt/kokoro /opt/kokoro
 
 COPY pyproject.toml README.md ./
 COPY msmf/ msmf/

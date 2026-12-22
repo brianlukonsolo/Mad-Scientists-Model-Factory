@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, type Lesson, type LessonBlock, type LessonBrief, type Outline } from "../api";
 import { useStore } from "../store";
+import { sentences, useSpeech } from "../speech";
 import { Markdown } from "../ui/Markdown";
+import { SpeakerIcon, VoiceChoice, VoiceSwitch } from "../ui/Voice";
 import { Demo } from "./Demos";
 import { MathView, Tooltips } from "./MathView";
 import { useLearn } from "./state";
@@ -55,6 +57,7 @@ function Home({ outline }: { outline: Outline }) {
             <div className="lstart">
               <button className="btn primary" onClick={() => open(next.id)}>{Object.keys(done).length || last ? "Continue" : "Start"}: {next.title}</button>
               <Mode />
+              <VoiceSwitch />
             </div>
           ) : (
             <div className="lchoice">
@@ -111,6 +114,7 @@ function Side({ outline, id }: { outline: Outline; id: string }) {
         );
       })}
       <Mode />
+      <VoiceSwitch />
     </nav>
   );
 }
@@ -167,11 +171,31 @@ function Try({ lesson, b }: { lesson: Lesson; b: Extract<LessonBlock, { type: "t
   );
 }
 
+/** Reads the whole lesson aloud and marks the part being read. It stays in view while it speaks. */
+function Listen({ lesson, onBlock }: { lesson: Lesson; onBlock: (at: number | null) => void }) {
+  const { id, part, status, say, pause, resume, stop } = useSpeech();
+  const me = `lesson:${lesson.id}`;
+  const parts = useMemo(() => [{ at: -1, text: `${lesson.title}. ${lesson.summary}` }, ...lesson.blocks.flatMap((b, at) => sentences(b.say).map((text) => ({ at, text })))], [lesson]);
+  const mine = id === me;
+  const at = mine ? parts[part]?.at ?? null : null;
+  useEffect(() => { onBlock(at); }, [at, onBlock]);
+  useEffect(() => () => useSpeech.getState().stop(me), [me]);
+  const playing = mine && status !== "paused";
+  return (
+    <div className={`llisten ${mine ? "on" : ""}`} data-voice role="group" aria-label="Listen to this lesson">
+      <button className="btn" onClick={() => (!mine ? say(me, parts.map((p) => p.text)) : playing ? pause() : resume())}><SpeakerIcon />{!mine ? "Listen to this lesson" : !playing ? "Carry on" : status === "loading" && part === 0 ? "Getting the voice ready…" : "Pause"}</button>
+      {mine && <button className="btn" onClick={() => stop()}>Stop</button>}
+      <VoiceChoice />
+    </div>
+  );
+}
+
 function LessonPage({ outline, id }: { outline: Outline; id: string }) {
   const { done, open, finish } = useLearn();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tries, setTries] = useState(0);
+  const [reading, setReading] = useState<number | null>(null);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
@@ -179,6 +203,12 @@ function LessonPage({ outline, id }: { outline: Outline; id: string }) {
     api.lesson(id).then((l) => { if (live) { setLesson(l); top.current?.scrollTo(0, 0); } }, (e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
   }, [id, tries]);
+  useEffect(() => {
+    const el = reading === null ? null : top.current?.querySelector(`[data-block="${reading}"]`);
+    if (!el || !top.current) return;
+    const a = el.getBoundingClientRect(), b = top.current.getBoundingClientRect();
+    if (a.top < b.top + 70 || a.top > b.bottom - 160) el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  }, [reading]);
   const lessons = all(outline);
   const at = lessons.findIndex((l) => l.id === id);
   const next: LessonBrief | undefined = lessons[at + 1], prev: LessonBrief | undefined = lessons[at - 1];
@@ -190,9 +220,10 @@ function LessonPage({ outline, id }: { outline: Outline; id: string }) {
         {error ? <p className="lmsg">{error} <button className="linkbtn" onClick={() => setTries(tries + 1)}>Try again</button> <button className="linkbtn" onClick={() => open("")}>See all lessons</button></p> : !lesson ? <p className="lmsg">Opening the lesson…</p> : (
           <article className="lesson" style={{ ["--part" as string]: `var(--${part?.colour ?? "primary"})` }}>
             <header><h1>{lesson.title}</h1><p>{lesson.summary}</p><small>{part?.title}, about {time(lesson.minutes)}</small></header>
-            {lesson.blocks.map((b, i) => (b.type === "text" ? <Markdown key={i} text={b.text} math={lesson.math} /> : b.type === "eq" ? <Equation key={i} b={b} />
-              : b.type === "demo" ? <Demo key={i} name={b.demo} caption={b.caption} /> : b.type === "quiz" ? <Quiz key={i} id={id} b={b} />
-              : b.type === "try" ? <Try key={i} lesson={lesson} b={b} /> : <aside key={i} className="lkey"><b>Remember</b><Markdown text={b.text} math={lesson.math} /></aside>))}
+            <Listen lesson={lesson} onBlock={setReading} />
+            {lesson.blocks.map((b, i) => <div key={i} data-block={i} className={reading === i ? "lblock now" : "lblock"}>{b.type === "text" ? <Markdown text={b.text} math={lesson.math} /> : b.type === "eq" ? <Equation b={b} />
+              : b.type === "demo" ? <Demo name={b.demo} caption={b.caption} /> : b.type === "quiz" ? <Quiz id={id} b={b} />
+              : b.type === "try" ? <Try lesson={lesson} b={b} /> : <aside className="lkey"><b>Remember</b><Markdown text={b.text} math={lesson.math} /></aside>}</div>)}
             <footer>
               {prev && <button className="btn" onClick={() => open(prev.id)}>Back</button>}
               {done[id] && <button className="linkbtn" onClick={() => finish(id, false)}>Mark as not finished</button>}

@@ -185,3 +185,28 @@ def parse_math(source: str, symbols: dict[str, tuple[str, str]]) -> tuple[dict, 
     tree = p.row()
     keep = [v for k, v in p.used.items() if k in symbols or k.startswith("\\") or k.isalpha() or "_" in k]
     return tree, keep, p.missing
+
+
+def spoken(node: dict) -> str:
+    """The words for an inline formula, from the names of its symbols: "w, the weight" is read as "w"."""
+
+    def short(n: dict) -> str:
+        return n["tip"]["name"].split(",")[0].strip() if n.get("tip") else str(n.get("s", ""))
+
+    k = node["k"]
+    if k == "row":
+        return " ".join(x for x in map(spoken, node["c"]) if x)
+    if k == "frac":
+        return f"{spoken(node['a'])} over {spoken(node['b'])}"
+    if k == "sqrt":
+        return f"the square root of {spoken(node['a'])}"
+    if k == "scr":
+        if node.get("tip"):
+            return short(node)
+        low = f" {spoken(node['lo'])}" if node.get("lo") else ""
+        high = spoken(node["hi"]) if node.get("hi") else ""
+        power = {"2": " squared", "3": " cubed", "": ""}.get(high, f" {high}" if (node["hi"] or {}).get("tip") else f" to the power {high}")
+        return spoken(node["b"]) + low + power
+    if k == "op" and node.get("s") in ("(", ")", "[", "]", ",", "|"):
+        return "," if node["s"] == "," else ""
+    return str(node.get("s", "")) if k in ("num", "word") else short(node)

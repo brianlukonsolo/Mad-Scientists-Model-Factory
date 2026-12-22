@@ -123,6 +123,12 @@ class RunBody(BaseModel):
     config: dict
 
 
+class SpeechBody(BaseModel):
+    text: str
+    voice: str | None = None
+    speed: float = 1.0
+
+
 class SettingsBody(BaseModel):
     allowed_roots: list[str]
 
@@ -337,6 +343,14 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
     @app.post("/api/course/practice")
     def practice(lesson: str | None = None, step: int = 0):
         return f.start_practice(lesson, step)
+
+    @app.get("/api/speech/voices")
+    def voices():
+        return f.voices()
+
+    @app.post("/api/speech", response_class=FileResponse)
+    def speech(body: SpeechBody):
+        return FileResponse(f.speech(body.text, body.voice, body.speed), media_type="audio/wav")
 
     @app.get("/api/fs/browse")
     def browse(path: str | None = None):

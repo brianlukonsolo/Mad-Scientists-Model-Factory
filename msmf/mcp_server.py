@@ -8,6 +8,7 @@ the canvas has a tool here and the other way round; capabilities.py lists the pa
 
 from __future__ import annotations
 
+import base64
 import functools
 import os
 from typing import Annotated, Any, Literal
@@ -18,7 +19,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 
-from . import __version__
+from . import __version__, speech
 from .service import Factory
 from .store import ACTOR, explain
 
@@ -84,6 +85,26 @@ def build_mcp(factory: Factory) -> MCPServer:
         return it if it exists. A missing or damaged part is repaired. Good for trying tools without touching anyone's work.
         With a lesson id, its settings are first put to what that lesson expects before guided step `step`, counted from 0."""
         return await call(factory.start_practice, lesson, step)
+
+    @mcp.tool(annotations=READ)
+    async def msmf_list_voices() -> dict:
+        """The Kokoro voices for msmf_speak, clearest first in each group, the default one, and whether they are on this computer already."""
+        return await call(factory.voices)
+
+    @mcp.tool(annotations=ADD)
+    async def msmf_speak(text: Annotated[str, Field(description="Up to 5,000 characters. Markdown is read as plain sentences.")],
+                         voice: Annotated[str | None, Field(description="An id from msmf_list_voices. Leave empty for the default.")] = None,
+                         speed: Annotated[float, Field(ge=0.5, le=2, description="1 is normal.")] = 1.0,
+                         include_audio: Annotated[bool, Field(description="Also return the WAV file as base64, about 64 KB for each second.")] = False) -> dict:
+        """Read text aloud with a Kokoro voice, on the processor of this computer. Returns the path of a WAV file (24 kHz, mono) and its
+        length. The canvas reads the guided lessons to people with the same voices."""
+
+        def work() -> dict:
+            path = factory.speech(text, voice, speed)
+            out = {"file": str(path), "seconds": speech.seconds(path), "voice": voice or speech.DEFAULT, "speed": speed}
+            return out | ({"content": base64.b64encode(path.read_bytes()).decode()} if include_audio else {})
+
+        return await call(work)
 
     @mcp.tool(annotations=READ)
     async def msmf_status() -> dict:

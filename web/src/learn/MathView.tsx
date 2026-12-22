@@ -1,5 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import type { MathNode } from "../api";
+import { useSpeech } from "../speech";
+import { tipAloud } from "./aloud";
 
 const RELATION = new Set(["=", "+", "−", "×", "·", "÷", "≤", "≥", "≠", "≈", "∈", "←", "→", "⊙", "±", "∼", "∣", "<", ">", ":"]);
 const OPEN = new Set(["(", "[", ",", "⌊"]);
@@ -48,6 +50,12 @@ export function Tooltips({ children }: { children: ReactNode }) {
     const below = r.top < 130;
     setTip({ name: el.dataset.name!, text: el.dataset.text!, x: Math.min(Math.max(r.left + r.width / 2, 150), window.innerWidth - 150), y: below ? r.bottom + 8 : r.top - 8, below });
   };
+  const words = tip ? `${tip.name}. ${tip.text}` : null;
+  useEffect(() => {
+    if (!words) return;
+    const t = window.setTimeout(() => tipAloud(words), 450); // not for symbols that the pointer only passes
+    return () => { window.clearTimeout(t); useSpeech.getState().stop("tip"); };
+  }, [words]);
   useEffect(() => {
     if (!tip) return;
     const off = (e: Event) => {

@@ -164,6 +164,27 @@
 .dcolsbar { display: flex; align-items: flex-end; gap: 6px; height: 68px; }
 .dcolsbar i { flex: 1; border-radius: 4px 4px 0 0; transition: height .2s; }
 
+/* ---------- voice ---------- */
+.voice-on { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 7px; border: 1px solid var(--line); border-radius: 999px; font-weight: 600; font-size: 13px; color: var(--muted); background: var(--paper); }
+.voice-on.on { color: var(--violet-ink); background: var(--violet-soft); border-color: transparent; }
+.voice-panel { flex-basis: 100%; display: grid; gap: 10px; padding: 4px 0 2px; font-size: 13.5px; }
+.voice-panel label { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.voice-panel select { grid-column: 2 / -1; }
+.voice-panel input { width: 100%; accent-color: var(--layer); }
+.voice-panel output { min-width: 34px; text-align: right; font-variant-numeric: tabular-nums; }
+.voice-bad, .voice-note { flex-basis: 100%; font-size: 13px; }
+.voice-bad { color: var(--bad); }
+.voice-note { color: var(--muted); }
+.lside .voice-on { margin: 6px 8px 0; align-self: flex-start; }
+.llisten { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; font-size: 14px; }
+.llisten .btn { display: inline-flex; align-items: center; gap: 8px; }
+.llisten.on { position: sticky; top: 10px; z-index: 5; padding: 10px 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 12px; }
+.llisten .voice-panel { max-width: 360px; }
+.lblock { min-width: 0; position: relative; }
+.lblock.now::before { content: ""; position: absolute; left: -18px; top: 0; bottom: 0; width: 4px; border-radius: 2px; background: var(--layer); }
+.spot-voice { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 13px; }
+.spot-voice .linkbtn:disabled { opacity: .5; text-decoration: none; }
+
 /* ---------- guided mode: one thing in the light, the rest blurred ---------- */
 .spot-scrim { position: fixed; inset: 0; z-index: 70; background: rgba(232, 238, 234, .34); -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px); cursor: not-allowed; }
 .spot-ring { position: fixed; z-index: 72; pointer-events: none; border: 3px solid var(--layer); border-radius: 12px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--layer) 24%, transparent); animation: spot-in .32s ease-out; }
