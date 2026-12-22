@@ -29,10 +29,10 @@ Accuracy says how often the model is wrong. The **confusion matrix** says how. E
 Look for the largest number off the diagonal. It is usually the most valuable thing to fix.
 
 :::try
-- [go=node:layers; at=Linear; check=cfg:model.template=linear] Set the model family to Linear.
-- [at=Run pipeline; check=run] Run the pipeline to get a fresh report.
-- [go=tab:evaluation; at=Baseline; check=tab:evaluation] In the Evaluation tab, compare Accuracy with Baseline.
-- [go=tab:evaluation; at=Confusion] Find the largest number off the diagonal of the Confusion panel. Which two labels does the model mix up most?
+needs: run
+- [go=tab:evaluation; at=Accuracy] This is the share of test messages that the model got right.
+- [go=tab:evaluation; at=Baseline] Always compare it with the baseline.
+- [go=tab:evaluation; at=Confusion] Find the largest number off the diagonal. Which two labels does the model mix up most?
 :::
 
 :::quiz
@@ -90,7 +90,8 @@ symbols:
 With several labels, you get an F1 for each. **Macro F1** is their plain average, so a rare label counts as much as a common one. **Micro F1** counts every single decision once, so common labels dominate. MSMF picks the best epoch by macro F1 on the dev set.
 
 :::try
-- [go=tab:evaluation; at=Per label; check=tab:evaluation] In the Evaluation tab, find Per label. The weakest label is at the top. Is its problem precision or recall?
+needs: run
+- [go=tab:evaluation; at=Per label] The weakest label is at the top. Is its problem precision or recall?
 :::
 
 :::quiz
@@ -155,9 +156,10 @@ Once confidence can be trusted, you can use it. Set a threshold: above it the mo
 :::demo threshold | Move the threshold. Fewer answers, but better ones.
 
 :::try
-- [go=tab:evaluation; at=Calibration; check=tab:evaluation] In the Evaluation tab, find Calibration. The closer the line is to the dashed diagonal, the more honest the confidence.
-- [go=tab:evaluation; at=Answer or ask] Look at Answer or ask. It shows the accuracy you get when the model answers only the messages it is surest about.
-- [go=node:evaluator; at=Confidence to answer; check=node:evaluator] Set your own threshold with Confidence to answer.
+needs: run
+- [go=tab:evaluation; at=Calibration] The closer the line is to the dashed diagonal, the more honest the confidence.
+- [go=tab:evaluation; at=Answer or ask] This shows the accuracy you get when the model answers only the messages it is surest about.
+- [go=node:evaluator; at=Confidence to answer; do=set:evaluate.threshold=0.8] Set your own threshold. At 0.8, the model asks for help whenever it is less than 80% sure.
 :::
 
 :::quiz
@@ -205,8 +207,12 @@ Train with several seeds and look at the average and the spread. If the gain is 
 When two models are tested on the same messages, look only at the rows where they **disagree**. If A is right on 30 of those and B on 10, A is very likely better, even if the overall scores look close. This is called a **paired** comparison, and it is far more sensitive than comparing two intervals.
 
 :::try
-- [go=node:trainer; at=Check the score holds; check=node:trainer] In the Trainer block, scroll down to Check the score holds. Keep 3 seeds and press Train 3 times. It reports the average and the spread.
-- [go=tab:runs; check=tab:runs] In the Runs tab, tick two finished runs. MSMF compares them row by row and says whether the difference could be chance.
+- [go=node:trainer; at=Seeds] A seed decides the random choices in training. Three seeds means training the same settings three times.
+- [go=node:trainer; at=Train 3 times; do=job] Start the three runs. They train one after another.
+- [go=node:trainer; at=Check the score holds] Here is the average, and the spread around it. A difference smaller than the spread may be luck.
+- [go=tab:runs; at=Compare run; do=press] Now compare two runs row by row. Tick the first one.
+- [go=tab:runs; at=Compare run; do=press; wait=Comparison] Tick a second one.
+- [go=tab:runs; at=Comparison] MSMF says whether the difference could be chance.
 :::
 
 :::quiz
@@ -293,9 +299,12 @@ Start with the **confident** mistakes. When a model is 95% sure and still wrong,
 An overall score can hide a group that is served badly. A speech system with 92% overall might get 97% for one accent and 70% for another. Score every group that matters separately. That is a question of fairness as well as quality.
 
 :::try
-- [go=tab:errors; at=Evaluation set; check=tab:errors] Open the Errors tab and choose the dev set. A few dev labels in the practice data are wrong on purpose, and the most confident mistakes are at the top. Can you spot one?
-- [go=tab:errors] Type the right label into its box. Then press Save as a new version in the bar that appears. MSMF keeps the old version, and you can switch the pipeline to the new one.
-- [go=tab:evaluation; at=By channel; check=tab:evaluation] In the Evaluation tab, compare the accuracy for email, chat and phone.
+needs: run
+- [go=tab:errors; at=Evaluation set; do=pick:dev] Look at the mistakes on the dev set. A few of its labels are wrong on purpose.
+- [go=tab:errors] The most confident mistakes are at the top. When the model is very sure and still marked wrong, suspect the label.
+- [go=tab:errors; at=Label of; do=change:refund|delivery|technical|praise] Read the first message, then type the label that you think is right.
+- [go=tab:errors; at=Save as a new version; do=press; wait=!Save as a new version] Save your correction. MSMF keeps the old version of the data too.
+- [go=tab:evaluation; at=By channel] Slices show whether the model is weaker for one group. Compare email, chat and phone.
 :::
 
 :::quiz
@@ -343,7 +352,7 @@ Extreme weights make training unstable, so MSMF limits them to 10.
 Class weights have a price: the model now believes that rare labels are more common than they are, so its raw probabilities lean towards them.
 
 :::try
-- [go=node:output; at=Balance rare labels; check=node:output] Balance rare labels is on by default. The practice labels are equally common, so it changes nothing here. In real data, it often matters.
+- [go=node:output; at=Balance rare labels] This is on by default. The practice labels are equally common, so it changes nothing here. In real data, it often matters.
 :::
 
 :::quiz

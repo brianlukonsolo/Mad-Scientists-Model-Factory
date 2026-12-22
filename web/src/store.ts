@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import {
-  api, ApiError, FINAL, followJob, type Config, type DatasetSummary, type DryRun, type EvalBundle, type Estimate, type Exports, type Job, type JobRef,
+  api, ApiError, FINAL, followJob, listenForServer, passing, type Config, type DatasetSummary, type DryRun, type EvalBundle, type Estimate, type Exports, type Job, type JobRef,
   type Layer, type Manifest, type Pipeline, type Run, type RunEvent, type RunSummary, type SystemInfo, type Template,
   type Changes,
 } from "./api";
@@ -59,6 +59,8 @@ export function layerShape(hidden: Layer[]): "funnel" | "constant" | "custom" {
 }
 
 interface State {
+  /** false while the server does not answer. */
+  online: boolean;
   ready: boolean;
   error: string | null;
   system: SystemInfo | null;
@@ -94,6 +96,8 @@ interface State {
   init: () => Promise<void>;
   setConfig: (fn: (c: Config) => void) => void;
   undo: () => void;
+  /** Give up edits that the server refuses, and go back to what is saved. */
+  revert: () => void;
   redo: () => void;
   openPipeline: (id: string) => Promise<void>;
   newPipeline: (name: string, copy: boolean) => Promise<void>;
@@ -134,19 +138,37 @@ let saving: Promise<void> | null = null;
 let polling = false;
 let lastEdit = 0;
 
+/** Edits the server does not have yet. They outlive a reload, a crash of the page and a server that is away. */
+const UNSAVED = "msmf.unsaved";
+interface Unsaved { id: string; base: Config; config: Config; layout: State["layout"] }
+const keepUnsaved = (u: Unsaved | null) => { try { if (u) localStorage.setItem(UNSAVED, JSON.stringify(u)); else localStorage.removeItem(UNSAVED); } catch { /* private window, or no room */ } };
+const readUnsaved = (): Unsaved | null => {
+  try {
+    const u = JSON.parse(localStorage.getItem(UNSAVED) ?? "null") as Unsaved | null;
+    return u && typeof u.id === "string" && [u.base, u.config].every((c) => c?.model && c.train && c.fields && c.evaluate && c.features) ? u : null;
+  } catch { return null; }
+};
+let retryTimer: number | undefined;
+let retryIn = 2000;
+
 const LAST = "msmf.pipeline";
 const remember = (id: string) => { try { localStorage.setItem(LAST, id); } catch { /* private window */ } };
 const remembered = () => { try { return localStorage.getItem(LAST); } catch { return null; } };
 
 export const useStore = create<State>((set, get) => {
+  listenForServer((online) => { if (get().online !== online) set({ online }); });
+
   const scheduleSave = () => {
     set({ saveState: "unsaved" });
+    const { pipeline, config, layout } = get();
+    if (pipeline && config) keepUnsaved({ id: pipeline.id, base: pipeline.config, config, layout: movedOnly(layout) });
     window.clearTimeout(saveTimer);
     saveTimer = window.setTimeout(() => void save(), 600);
   };
 
   const save = async (): Promise<void> => {
     window.clearTimeout(saveTimer);
+    window.clearTimeout(retryTimer);
     if (saving) { await saving; if (get().saveState === "saved") return; }
     const { pipeline, config, layout, conflict } = get();
     if (!pipeline || !config || conflict) return;
@@ -156,13 +178,18 @@ export const useStore = create<State>((set, get) => {
         const doc = await api.savePipeline(pipeline.id, config, movedOnly(layout), pipeline.revision);
         if (get().pipeline?.id !== doc.id) return;
         set((s) => ({ pipeline: doc, pipelines: s.pipelines.map((p) => (p.id === doc.id ? doc : p)) }));
-        if (get().config === config && get().layout === layout) set({ saveState: "saved" });
+        retryIn = 2000;
+        if (get().config === config && get().layout === layout) { keepUnsaved(null); set({ saveState: "saved" }); }
         else scheduleSave(); // edited while saving
       } catch (e) {
         if (get().pipeline?.id !== pipeline.id) return;
         if (e instanceof ApiError && e.status === 409 && e.current) return meet(e.current);
         set({ saveState: "error" });
-        get().notify(`Could not save the pipeline: ${(e as Error).message}`, "error");
+        if (passing(e)) { // keep trying until the server is back
+          retryTimer = window.setTimeout(() => void save(), retryIn);
+          retryIn = Math.min(retryIn * 1.5, 15_000);
+        }
+        if (get().online) get().notify(`Could not save the pipeline: ${(e as Error).message}`, "error");
       }
     })();
     saving = work;
@@ -204,6 +231,8 @@ export const useStore = create<State>((set, get) => {
 
   const show = async (doc: Pipeline) => {
     remember(doc.id);
+    window.clearTimeout(saveTimer);
+    window.clearTimeout(retryTimer);
     set({ pipeline: doc, config: doc.config, layout: { ...DEFAULT_LAYOUT, ...doc.layout }, saveState: "saved", conflict: null, past: [], future: [],
           estimate: null, estimateError: null, dryrun: null });
     await syncManifest();
@@ -219,8 +248,7 @@ export const useStore = create<State>((set, get) => {
     try {
       const now = await api.changes();
       const was = get().changes;
-      set({ changes: now });
-      if (!was) return;
+      if (!was) return set({ changes: now });
       if (now.pipelines !== was.pipelines) {
         const pipelines = await api.pipelines();
         set({ pipelines });
@@ -234,6 +262,7 @@ export const useStore = create<State>((set, get) => {
       if (now.datasets !== was.datasets) await get().refreshDatasets();
       if (now.runs !== was.runs) await get().refreshRuns();
       if (now.folders !== was.folders) set({ system: await api.system() });
+      set({ changes: now }); // only now, so that anything that failed above is looked at again
     } catch { /* server restarting */ } finally { polling = false; }
   };
 
@@ -258,7 +287,13 @@ export const useStore = create<State>((set, get) => {
   };
 
   const finishRun = async (id: number) => {
-    const [run, runs, system] = await Promise.all([api.run(id), api.runs(), api.system()]);
+    let got;
+    try { got = await Promise.all([api.run(id), api.runs(), api.system()]); } catch (e) {
+      if (passing(e) && get().activeRun?.id === id) window.setTimeout(() => void finishRun(id), 3000);
+      return;
+    }
+    const [run, runs, system] = got;
+    if (get().activeRun?.id !== id) return set({ runs, system });
     set({ activeRun: run, runs, system, exports: null });
     scheduleEstimate(); // a finished run knows the exact feature width
     if (run.status === "done" || run.status === "stopped") {
@@ -274,7 +309,7 @@ export const useStore = create<State>((set, get) => {
   const follow = (id: number, since: number) => {
     socket?.close();
     window.clearInterval(pollTimer);
-    let next = since;
+    let next = since, over = false;
     const proto = location.protocol === "https:" ? "wss" : "ws";
     const ws = new WebSocket(`${proto}://${location.host}/ws/runs/${id}?since=${since}`);
     socket = ws;
@@ -285,16 +320,20 @@ export const useStore = create<State>((set, get) => {
       ingest(data.events);
       const st = data.events.filter((e) => e.type === "status").pop();
       if (st && st.type === "status") set((s) => (s.activeRun ? { activeRun: { ...s.activeRun, status: st.status, error: st.error } } : {}));
-      if (data.final) void finishRun(id);
+      if (data.final) { over = true; void finishRun(id); }
     };
-    ws.onerror = () => {
-      // Fall back to polling when the socket cannot connect.
-      ws.close();
-      if (socket !== ws) return;
+    ws.onclose = () => {
+      // The connection dropped before the run ended, or never opened: ask for news instead.
+      if (over || socket !== ws) return;
       socket = null;
+      let asking = false;
       pollTimer = window.setInterval(async () => {
         if (get().activeRun?.id !== id) return window.clearInterval(pollTimer);
-        const r = await api.events(id, next);
+        if (asking) return;
+        asking = true;
+        let r;
+        try { r = await api.events(id, next); } catch { return; /* asked again in a second */ } finally { asking = false; }
+        if (get().activeRun?.id !== id) return;
         next = r.next;
         ingest(r.events);
         if (FINAL.includes(r.status)) {
@@ -305,8 +344,14 @@ export const useStore = create<State>((set, get) => {
     };
   };
 
+  /** Opening something else now would lose edits. */
+  const stay = () => {
+    if (get().conflict) throw new Error("First choose which version of this pipeline to keep.");
+    if (get().saveState !== "saved") throw new Error(get().online ? "This pipeline has a change that could not be saved. Undo it first." : "MSMF is not answering, and this pipeline has unsaved changes. Try again once it is back.");
+  };
+
   return {
-    ready: false, error: null, system: null, pipelines: [], conflict: null, past: [], future: [], changes: null, pipeline: null, config: null, layout: {}, saveState: "saved", selected: "layers",
+    online: true, ready: false, error: null, system: null, pipelines: [], conflict: null, past: [], future: [], changes: null, pipeline: null, config: null, layout: {}, saveState: "saved", selected: "layers",
     datasets: [], manifest: null, estimate: null, estimateError: null, dryrun: null, dryrunBusy: false,
     runs: [], activeRun: null, events: [], evaluation: null, drawerOpen: false, drawerTab: "training", reportSet: "test", toast: null,
     jobs: [], exports: null,
@@ -316,14 +361,24 @@ export const useStore = create<State>((set, get) => {
       started = true;
       try {
         const [system, pipelines, datasets, runs, jobs] = await Promise.all([api.system(), api.pipelines(), api.datasets(), api.runs(), api.jobs().catch(() => [])]);
-        const pipeline = pipelines.find((p) => p.id === remembered()) ?? pipelines[0];
+        const kept = readUnsaved();
+        const pipeline = pipelines.find((p) => p.id === (kept?.id ?? remembered())) ?? pipelines.find((p) => p.id === remembered()) ?? pipelines[0];
         let manifest: Manifest | null = null;
         if (pipeline.config.dataset_id) manifest = await api.dataset(pipeline.config.dataset_id).catch(() => null);
-        set({ system, pipelines, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, jobs, manifest, ready: true,
+        set({ system, pipelines, pipeline, config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, datasets, runs, jobs, manifest, ready: true, error: null,
               selected: manifest ? "layers" : "data" });
+        if (kept?.id === pipeline.id && !same(kept.base, kept.config)) {
+          const { merged } = merge3(kept.base, kept.config, pipeline.config);
+          if (!same(merged, pipeline.config)) {
+            set({ config: merged, past: [pipeline.config] });
+            scheduleSave();
+            get().notify("Brought back changes that were not saved yet.");
+          }
+        } else keepUnsaved(null);
+        void syncManifest();
         scheduleEstimate();
         const latest = runs.find((r) => r.pipeline_id === pipeline.id);
-        await showLatestRun(latest?.status === "running" || latest?.status === "queued" ? "training" : "evaluation");
+        await showLatestRun(latest?.status === "running" || latest?.status === "queued" ? "training" : "evaluation").catch(() => undefined);
         if (latest && (latest.status === "running" || latest.status === "queued")) set({ drawerOpen: true });
         window.setInterval(async () => {
           try { set({ system: await api.system() }); } catch { /* server restarting */ }
@@ -332,7 +387,9 @@ export const useStore = create<State>((set, get) => {
         void poll();
         window.setInterval(() => void poll(), 2000);
       } catch (e) {
-        set({ error: e instanceof ApiError ? e.message : `Cannot reach the MSMF server. Start it with "msmf up". (${(e as Error).message})` });
+        started = false;
+        set({ error: (e as Error).message });
+        window.setTimeout(() => void get().init(), 3000);
       }
     },
 
@@ -357,6 +414,15 @@ export const useStore = create<State>((set, get) => {
       scheduleSave(); scheduleEstimate(); void syncManifest();
     },
 
+    revert: () => {
+      const { pipeline, config, past } = get();
+      if (!pipeline || !config) return;
+      window.clearTimeout(saveTimer); window.clearTimeout(retryTimer);
+      keepUnsaved(null);
+      set({ config: pipeline.config, layout: { ...DEFAULT_LAYOUT, ...pipeline.layout }, past: [...past, config], future: [], saveState: "saved", dryrun: null });
+      scheduleEstimate(); void syncManifest();
+    },
+
     redo: () => {
       const { past, config, future } = get();
       if (!future.length || !config) return;
@@ -369,20 +435,21 @@ export const useStore = create<State>((set, get) => {
 
     openPipeline: async (id) => {
       await get().flush();
-      if (get().conflict) return get().notify("First choose which version of this pipeline to keep.", "error");
+      stay();
       await show(await api.pipeline(id));
     },
 
     newPipeline: async (name, copy) => {
       await get().flush();
+      stay();
       const doc = await api.createPipeline(name, copy ? get().config ?? undefined : undefined);
       set((s) => ({ pipelines: [doc, ...s.pipelines] }));
       await show(doc);
     },
 
     deletePipeline: async (id) => {
-      if (get().pipeline?.id === id) window.clearTimeout(saveTimer);
       await api.deletePipeline(id);
+      if (get().pipeline?.id === id) { window.clearTimeout(saveTimer); keepUnsaved(null); }
       const pipelines = await api.pipelines();
       set({ pipelines });
       if (get().pipeline?.id === id) await show(pipelines[0]);
@@ -416,7 +483,8 @@ export const useStore = create<State>((set, get) => {
       if (fresh && (!at.activeRun || (FINAL.includes(at.activeRun.status) && (!at.drawerOpen || at.drawerTab === "training")))) return at.openRun(fresh.id, "training");
       const open = get().activeRun;
       const now = open && runs.find((r) => r.id === open.id);
-      if (open && !now) { socket?.close(); set({ activeRun: null, events: [], evaluation: null, exports: null }); }
+      if (open && now && FINAL.includes(now.status) && !FINAL.includes(open.status)) { set({ activeRun: { ...open, status: now.status } }); await finishRun(open.id); }
+      else if (open && !now) { socket?.close(); set({ activeRun: null, events: [], evaluation: null, exports: null }); }
       else if (open && now && FINAL.includes(open.status) && !FINAL.includes(now.status)) await get().openRun(open.id); // resumed by an agent
       else if (open && now) set({ activeRun: { ...open, notes: now.notes, starred: now.starred } });
     },

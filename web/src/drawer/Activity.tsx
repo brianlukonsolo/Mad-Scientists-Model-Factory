@@ -8,7 +8,7 @@ export function Activity() {
   const { openRun, openPipeline, notify } = useStore.getState();
   const [by, setBy] = useState<Actor | "all">("all");
   const [items, setItems] = useState<Item[] | null>(null);
-  useEffect(() => { api.activity(by === "all" ? undefined : by).then(setItems, (e) => notify((e as Error).message, "error")); }, [by, stamp]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.activity(by === "all" ? undefined : by).then(setItems, (e) => { setItems((was) => was ?? []); notify((e as Error).message, "error"); }); }, [by, stamp]); // eslint-disable-line react-hooks/exhaustive-deps
   const open = (i: Item) => {
     const gone = () => notify("That no longer exists.", "error");
     if (i.kind === "run") void openRun(Number(i.id), "evaluation").catch(gone);

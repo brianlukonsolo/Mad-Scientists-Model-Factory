@@ -22,7 +22,7 @@ function Compare({ a, b }: { a: RunSummary; b: RunSummary }) {
       <td className="r">{v.ci95 ? `${f(v.ci95[0])} to ${f(v.ci95[1])}` : "–"}</td></tr>
   );
   return (
-    <section className="panel">
+    <section className="panel" aria-label="Comparison">
       <header><h3>Run {a.id} (A) against run {b.id} (B)</h3>
         {both.length > 0 && <select aria-label="Set to compare on" value={cur} onChange={(e) => setSet(e.target.value)}>{both.map((s) => <option key={s}>{s}</option>)}</select>}</header>
       {err && <p className="errline">{err}</p>}

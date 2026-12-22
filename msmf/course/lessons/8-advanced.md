@@ -138,7 +138,8 @@ symbols:
 The model is trained to produce **likely** text, not true text. Usually the two agree. When it lacks the facts, it still produces something that sounds right. This is called **hallucination**. Giving it reliable sources, and letting it say "I do not know", both help.
 
 :::try
-- [go=node:data; at=Generate; check=node:data] MSMF can use a language model that runs on your own computer to write training examples. You find it in the Data source block, under Generate, as Local LLM. Always read a sample of what it writes.
+- [go=node:data; at=Generate; do=press; wait=Generator] MSMF can write training examples for you.
+- [go=node:data; at=Generator] One of the choices is Local LLM, a language model that runs on your own computer. Always read a sample of what it writes.
 :::
 
 :::quiz
@@ -429,8 +430,9 @@ This lets researchers predict a very large model from small ones. It also showed
 Instead of one large network, build many **experts** and a small **router** that sends each token to only a few of them. The model has many parameters, but each token uses only a small share, so it is cheaper to run.
 
 :::try
-- [go=node:trainer; at=Precision; check=node:trainer] In the Trainer block, Precision is set to Mixed bf16 on GPU. Full fp32 is slower, and rarely needed.
-- [go=node:layers; at=Check shapes] Check shapes measures the memory and time that one batch really takes.
+- [go=node:trainer; at=Precision] Mixed bf16 uses half the memory for most numbers. Full fp32 is slower, and rarely needed.
+- [go=node:layers; at=Check shapes; do=press; wait=Measured, per batch] Measure what one batch really takes.
+- [go=node:layers; at=Measured, per batch] Multiply this by the number of batches, and you know how long an epoch takes before you start one.
 :::
 
 :::quiz
@@ -477,8 +479,9 @@ You have the ideas. The best way to keep them is to build something you care abo
 You can now follow most introductory papers. Start with "Attention Is All You Need", the 2017 paper that introduced the transformer. You know every part of its main diagram. Skip whatever you do not understand at first, and come back to it.
 
 :::try
-- [at=Pipelines] Open the Pipelines menu at the top and make a new pipeline for your own project. Your practice project stays where it is.
-- [go=node:data; at=Where the data comes from; check=node:data] In the Data source block, choose where your examples come from: your own files, rows you write yourself, generated examples, or a public dataset.
+- [at=Pipelines; do=press; wait=New pipeline] Your own project gets its own pipeline. Open the list.
+- [at=New pipeline; do=press] Make a new, empty one. Your practice project stays where it is.
+- [go=node:data; at=Where the data comes from] Choose where your examples come from: your own files, rows you write yourself, generated examples, or a public dataset. The rest is what you have practised.
 :::
 
 :::quiz

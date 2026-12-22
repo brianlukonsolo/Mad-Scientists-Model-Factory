@@ -153,14 +153,16 @@ function Quiz({ id, b }: { id: string; b: Extract<LessonBlock, { type: "quiz" }>
 function Try({ lesson, b }: { lesson: Lesson; b: Extract<LessonBlock, { type: "try" }> }) {
   const guided = useLearn((s) => s.guided);
   const start = useLearn((s) => s.start);
-  const [busy, setBusy] = useState(false);
-  const go = async () => { setBusy(true); await start(lesson); setBusy(false); };
+  const open = useLearn((s) => s.open);
+  const busy = useLearn((s) => s.busy);
+  const guide = useLearn((s) => (s.guide?.lesson === lesson.id && s.guide.at > 0 ? s.guide : null));
   const list = <ol>{b.steps.map((s, i) => <li key={i}><Markdown text={s.text} /></li>)}</ol>;
-  const button = <button className={`btn ${guided ? "primary" : ""}`} disabled={busy} onClick={() => void go()}>{busy ? "Opening the practice project…" : "Do this in the app"}</button>;
+  const button = <button className={`btn ${guided ? "primary" : ""}`} disabled={busy} onClick={() => void start(lesson)}>{busy ? "Opening the practice project…" : guide ? "Start again" : "Do this in the app"}</button>;
+  const buttons = <div className="lstart">{guide && <button className="btn primary" disabled={busy} onClick={() => open(null)}>Carry on from step {guide.at + 1}</button>}{button}</div>;
   return (
     <section className={`ltry ${guided ? "on" : ""}`}>
       <h4>Try it in the app</h4>
-      {guided ? <><p>The app will show you where to click, on the practice project.</p>{list}{button}</> : <details><summary>{b.steps.length} steps on the practice project</summary>{list}{button}</details>}
+      {guided ? <><p>The app highlights one thing at a time and blurs the rest, so you cannot click the wrong thing. It uses the practice project.</p>{list}{buttons}</> : <details><summary>{b.steps.length} steps on the practice project</summary>{list}{buttons}</details>}
     </section>
   );
 }
@@ -169,13 +171,14 @@ function LessonPage({ outline, id }: { outline: Outline; id: string }) {
   const { done, open, finish } = useLearn();
   const [lesson, setLesson] = useState<Lesson | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
   const top = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let live = true;
     setLesson(null); setError(null);
     api.lesson(id).then((l) => { if (live) { setLesson(l); top.current?.scrollTo(0, 0); } }, (e: Error) => { if (live) setError(e.message); });
     return () => { live = false; };
-  }, [id]);
+  }, [id, tries]);
   const lessons = all(outline);
   const at = lessons.findIndex((l) => l.id === id);
   const next: LessonBrief | undefined = lessons[at + 1], prev: LessonBrief | undefined = lessons[at - 1];
@@ -184,7 +187,7 @@ function LessonPage({ outline, id }: { outline: Outline; id: string }) {
     <div className="lread">
       <Side outline={outline} id={id} />
       <div className="lscroll" ref={top}>
-        {error ? <p className="lmsg">{error} <button className="linkbtn" onClick={() => open("")}>See all lessons</button></p> : !lesson ? <p className="lmsg">Opening the lesson…</p> : (
+        {error ? <p className="lmsg">{error} <button className="linkbtn" onClick={() => setTries(tries + 1)}>Try again</button> <button className="linkbtn" onClick={() => open("")}>See all lessons</button></p> : !lesson ? <p className="lmsg">Opening the lesson…</p> : (
           <article className="lesson" style={{ ["--part" as string]: `var(--${part?.colour ?? "primary"})` }}>
             <header><h1>{lesson.title}</h1><p>{lesson.summary}</p><small>{part?.title}, about {time(lesson.minutes)}</small></header>
             {lesson.blocks.map((b, i) => (b.type === "text" ? <Markdown key={i} text={b.text} math={lesson.math} /> : b.type === "eq" ? <Equation key={i} b={b} />
@@ -205,8 +208,9 @@ function LessonPage({ outline, id }: { outline: Outline; id: string }) {
 export function Learn({ page }: { page: string }) {
   const { outline, error, load } = useLearn();
   const ready = useStore((s) => s.ready);
-  useEffect(() => { void load(); }, [load]);
-  if (error) return <main className="learn"><p className="lmsg">The course could not be loaded: {error}</p></main>;
+  const online = useStore((s) => s.online);
+  useEffect(() => { if (online) void load(); }, [load, online]);
+  if (error && !outline) return <main className="learn"><p className="lmsg">The course could not be loaded: {error} <button className="linkbtn" onClick={() => void load()}>Try again</button></p></main>;
   if (!outline || !ready) return <main className="learn"><p className="lmsg">Opening the course…</p></main>;
   return <main className="learn"><Tooltips key={page}>{page ? <LessonPage outline={outline} id={page} /> : <Home outline={outline} />}</Tooltips></main>;
 }

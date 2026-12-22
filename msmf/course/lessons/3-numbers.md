@@ -35,10 +35,11 @@ Afterwards, each message's list is scaled to the same length, so that long messa
 To TF-IDF, "parcel" and "package" have nothing in common. If a word never appeared in training, it is simply ignored. The next but one lesson fixes that.
 
 :::try
-- [go=node:features; at=Phrase length; check=node:features] Open the Features block. Phrases up to 2 words are included, and pieces found in fewer than 2 rows are dropped.
-- [go=node:features; at=Look at; check=cfg:features.analyzer=both] Under Look at, choose Both, so that character pieces are used too. The practice messages contain typos, so this should help.
-- [at=Run pipeline; check=run] Run the pipeline and compare the test accuracy with your first run. It is usually a point or two higher, at about 78%.
-- [go=node:features; at=Look at; check=cfg:features.analyzer=word] Set Look at back to Words.
+- [go=node:features; at=Phrase length] Phrases of up to 2 words are counted, not only single words.
+- [go=node:features; at=Minimum rows per piece] Pieces found in fewer than 2 rows are dropped, because nothing can be learned from them.
+- [go=node:features; at=Both; do=set:features.analyzer=both] Count short runs of letters as well as words. The practice messages contain typos, so this should help.
+- [at=Run pipeline; do=run] Train with the new features.
+- [go=tab:evaluation; at=Accuracy] It is usually a point or two higher than your first run, at about 78%.
 :::
 
 :::quiz
@@ -99,7 +100,7 @@ You cannot number the colours red 1, green 2, blue 3: the model would think that
 MSMF does both for you. It scales number columns, turns category columns into switches, and gives rare categories one shared switch.
 
 :::try
-- [go=node:features; at=Categories per column; check=node:features] In the Features block, the table shows what each input column becomes. Categories per column limits how many switches one column may use.
+- [go=node:features; at=Categories per column] This limits how many yes-or-no switches one category column may use. Rarer values share a single switch.
 :::
 
 :::quiz
@@ -151,7 +152,7 @@ The length of an arrow comes from Pythagoras: $\norm a \norm = \sqrt{a_1^2 + a_2
 Embeddings also power semantic search, recommendations, duplicate detection and the retrieval systems you will meet later.
 
 :::try
-- [go=node:features; at=Text features; check=node:features] In the Features block, Text becomes offers TF-IDF or Sentence embeddings. Switching downloads an encoder of about 90 MB on the first run. Try it if you like: choose Sentence embeddings, run, and compare. Set it back to TF-IDF afterwards.
+- [go=node:features; at=Text features] This is where you choose between TF-IDF and Sentence embeddings. Sentence embeddings download an encoder of about 90 MB on the first run, so this step only shows you where the choice is.
 :::
 
 :::quiz

@@ -9,7 +9,7 @@ function History({ id }: { id: string }) {
   const revision = useStore((s) => s.pipeline?.revision);
   const { adopt, flush, notify } = useStore.getState();
   const [list, setList] = useState<Revision[] | null>(null);
-  useEffect(() => { api.history(id).then(setList, (e) => notify((e as Error).message, "error")); }, [id, revision]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { api.history(id).then(setList, (e) => { setList([]); notify((e as Error).message, "error"); }); }, [id, revision]); // eslint-disable-line react-hooks/exhaustive-deps
   const back = async (r: number) => {
     try { await flush(); await adopt(await api.restorePipeline(id, r)); notify(`Brought back revision ${r}. The version before it stays in the history.`); } catch (e) { notify((e as Error).message, "error"); }
   };

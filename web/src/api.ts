@@ -167,11 +167,11 @@ export interface MathNode {
   k: "row" | "sym" | "num" | "op" | "word" | "big" | "scr" | "frac" | "sqrt"; s?: string; c?: MathNode[]; a?: MathNode; b?: MathNode;
   lo?: MathNode | null; hi?: MathNode | null; tip?: { name: string; text: string } | null;
 }
-export interface Step { text: string; go: string | null; at: string | null; check: string | null }
+export interface Step { text: string; go: string | null; at: string | null; do: string | null; wait: string | null }
 export type LessonBlock =
   | { type: "text" | "key"; text: string }
   | { type: "eq"; name: string; math: MathNode; plain: string; words: string; example: string; symbols: { math: MathNode; name: string; text: string }[] }
-  | { type: "try"; steps: Step[] }
+  | { type: "try"; steps: Step[]; setup: Record<string, unknown>; needs_run: boolean }
   | { type: "quiz"; question: string; options: string[]; answer: number; why: string }
   | { type: "demo"; demo: string; caption: string };
 export interface LessonBrief { id: string; title: string; minutes: number; summary: string; guided: boolean }
@@ -182,6 +182,29 @@ export class ApiError extends Error {
   constructor(message: string, readonly status = 0, readonly current?: Pipeline) { super(message); }
 }
 
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+const AWAY = [502, 503, 504];
+/** Told after every request whether the server answered, so that the app can say when it is away. */
+let onAnswer: (yes: boolean) => void = () => undefined;
+export const listenForServer = (fn: typeof onAnswer) => { onAnswer = fn; };
+
+/** Send a request. Reading is safe to repeat, so it is tried again when the server is away for a moment. */
+async function send(url: string, init: RequestInit): Promise<Response> {
+  const reading = init.method === "GET";
+  for (let tries = 0; ; tries++) {
+    const stop = new AbortController();
+    const timer = window.setTimeout(() => stop.abort(), reading ? 60_000 : 900_000);
+    let r: Response | null = null;
+    try { r = await fetch(url, { ...init, signal: stop.signal }); } catch { /* no answer */ } finally { window.clearTimeout(timer); }
+    if (r && !AWAY.includes(r.status)) { onAnswer(true); return r; }
+    if (reading && tries < 3) { await sleep(300 * 3 ** tries); continue; }
+    onAnswer(false);
+    throw new ApiError("MSMF is not answering. It may be restarting, so try again in a moment.");
+  }
+}
+/** The server was away or had a problem of its own, so the same request may work later. */
+export const passing = (e: unknown) => !(e instanceof ApiError) || e.status === 0 || e.status >= 500;
+
 async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
   const init: RequestInit = { method, headers: {} };
   if (body instanceof FormData) init.body = body;
@@ -189,13 +212,13 @@ async function req<T>(method: string, url: string, body?: unknown): Promise<T> {
     init.body = JSON.stringify(body);
     (init.headers as Record<string, string>)["Content-Type"] = "application/json";
   }
-  const r = await fetch(url, init);
+  const r = await send(url, init);
   if (!r.ok) {
     if (r.status === 422) {
       try {
         const j = await r.json();
         const d = Array.isArray(j.detail) ? j.detail.map((x: { loc?: string[]; msg: string }) => `${(x.loc ?? []).join(".")}: ${x.msg}`).join("; ") : j.detail;
-        throw new ApiError(typeof d === "string" ? d : JSON.stringify(d));
+        throw new ApiError(typeof d === "string" ? d : JSON.stringify(d), 422);
       } catch (e) { if (e instanceof ApiError) throw e; }
     }
     let msg = `${r.status} ${r.statusText}`;
@@ -272,7 +295,7 @@ export const api = {
     req<JobRef>("POST", `/api/pipelines/${pid}/sweep`, { trials, space, max_minutes_per_trial }),
   course: () => req<Outline>("GET", "/api/course"),
   lesson: (id: string) => req<Lesson>("GET", `/api/course/${id}`),
-  practice: () => req<{ id: string; dataset_id: string; created: boolean }>("POST", "/api/course/practice"),
+  practice: (lesson: string, step: number) => req<{ id: string; dataset_id: string; created: boolean; run: number | null }>("POST", `/api/course/practice?lesson=${encodeURIComponent(lesson)}&step=${step}`),
   sweepSpace: (pid: string) => req<Record<string, SpaceItem>>("GET", `/api/pipelines/${pid}/sweep-space`),
   repeat: (pid: string, seeds: number, folds: number) => req<JobRef>("POST", `/api/pipelines/${pid}/repeat`, { seeds, folds }),
   evaluateOn: (id: number, dataset_id: string, split?: string) => req<JobRef>("POST", `/api/runs/${id}/evaluate`, { dataset_id, split }),
@@ -323,7 +346,12 @@ export const api = {
 /** Wait for a job, calling onTick with each update. Resolves with the finished job. */
 export async function followJob(id: string, onTick?: (j: Job) => void): Promise<Job> {
   for (;;) {
-    const j = await api.job(id, 5);
+    let j: Job;
+    try { j = await api.job(id, 5); } catch (e) {
+      if (!passing(e)) throw e;
+      await sleep(2000); // the job goes on without us
+      continue;
+    }
     onTick?.(j);
     if (!["queued", "running"].includes(j.status)) return j;
   }

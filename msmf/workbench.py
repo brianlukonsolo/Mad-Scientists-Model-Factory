@@ -7,6 +7,7 @@ import base64
 import binascii
 import hashlib
 import json
+import re
 import shutil
 import zipfile
 from datetime import datetime
@@ -18,7 +19,8 @@ import pandas as pd
 from .config import restricted_by_env
 from .data.datasets import DataError, resolve_allowed
 from .data.io import holds_text, is_supported, parse_labels
-from .store import ACTOR, locked, next_number, now_iso, read_json, record, slugify, write_json
+from .models.spec import PipelineConfig
+from .store import ACTOR, locked, next_number, now_iso, read_json, record, set_aside, slugify, write_json
 
 STAGES = ("candidate", "production", "archived")
 CHUNK = 200_000  # bytes per file read, so one answer stays a sensible size
@@ -53,7 +55,7 @@ class Workbench:
     def activity(self, limit: int = 50, by: str | None = None, kind: str | None = None, id: str | None = None) -> list[dict]:
         path = self.ws.root / "activity.jsonl"
         out = []
-        for line in reversed(path.read_text(encoding="utf-8").splitlines() if path.exists() else []):
+        for line in reversed(path.read_text(encoding="utf-8", errors="replace").splitlines() if path.exists() else []):
             try:
                 e = json.loads(line)
             except json.JSONDecodeError:
@@ -115,7 +117,7 @@ class Workbench:
     def pipeline_history(self, pid: str, limit: int = 30) -> list[dict]:
         """Saved versions, newest first, each with what changed since the one before."""
         recs = [read_json(p) for p in sorted(self._history_dir(pid).glob("*.json"))[-(max(1, min(int(limit), 200)) + 1):]]
-        recs = [r for r in recs if r]
+        recs = [r for r in recs if isinstance(r, dict) and "config" in r]
         if not recs:
             doc = self.get_pipeline(pid)  # raises for an unknown id
             return [{"revision": doc["revision"], "saved": doc.get("updated"), "by": "msmf", "note": "Saved before history was kept.", "changes": []}]
@@ -130,7 +132,9 @@ class Workbench:
         for d in sorted((self.ws.root / "history").glob("*")):
             files = sorted(d.glob("*.json"))
             if files and not self._pipeline_path(d.name).exists():
-                r = read_json(files[-1])
+                r = next((r for r in map(read_json, reversed(files)) if isinstance(r, dict) and "name" in r), None)
+                if not r:
+                    continue
                 out.append({"id": d.name, "name": r["name"], "revision": r["revision"], "saved": r["saved"]})
         return out
 
@@ -271,23 +275,51 @@ class Workbench:
 
         return {"lesson": lesson, "text": course.lesson_text(lesson)}
 
-    def start_practice(self) -> dict:
-        """The course's small practice project. Made once; later calls return the same pipeline as it is now."""
+    def start_practice(self, lesson: str | None = None, step: int = 0) -> dict:
+        """The course's small practice project. It is made once, and repaired if a part of it is missing or damaged. With a lesson, its
+        settings are put back to what that lesson expects before the given step; the settings it had stay in its history."""
+        from . import course
+        from .course import practice
+        from .service import deep_merge
+
+        want = practice.state(course.lesson(lesson), step) if lesson else None
+        with locked(self.ws.locks / "practice.lock"):
+            mine = re.compile(rf"{re.escape(slugify(practice.NAME))}(-\d+)?")
+            doc = next((p for p in self.list_pipelines() if mine.fullmatch(p["id"])), None)
+            created = doc is None
+            used = doc["config"].get("dataset_id") if doc else None
+            ds = used if used and not want and self._loads(used) else self._practice_dataset()
+            if doc is None:
+                doc = self.create_pipeline(practice.NAME, ds, **practice.PIPELINE)
+            if want or used not in (ds, None):
+                fresh = PipelineConfig(**deep_merge({"name": doc["name"], "description": practice.PIPELINE["description"], "dataset_id": ds},
+                                                    want or practice.state())).model_dump()
+                doc = self.update_pipeline(doc["id"], config=fresh, note=f"Set up for the lesson {lesson}" if lesson else "Repaired")
+        run = next((r["id"] for r in self.runs.list() if r["pipeline_id"] == doc["id"] and r["status"] == "done"
+                    and (((r["summary"] or {}).get("sets") or {}).get("test") or {}).get("accuracy", 0) >= practice.GOOD), None)
+        return {"id": doc["id"], "dataset_id": ds, "created": created, "run": run}
+
+    def _loads(self, dataset_id: str) -> bool:
+        try:
+            m = self.datasets.get(dataset_id)
+            return all(len(self.datasets.load(dataset_id, s)) == n for s, n in m["splits"].items())
+        except Exception:  # noqa: BLE001 - whatever is wrong with it, the answer is no
+            return False
+
+    def _practice_dataset(self) -> str:
+        """The first version of the practice data that can be read. It is written again when there is none."""
         from .course import practice
 
-        with locked(self.ws.locks / "practice.lock"):
-            for p in map(self.pipeline_brief, self.list_pipelines()):
-                if str(p.get("dataset_id") or "").startswith(practice.DATASET):
-                    return {"id": p["id"], "dataset_id": p["dataset_id"], "created": False}
-            ds = next((d["id"] for d in self.list_datasets() if d["id"].startswith(practice.DATASET)), None)
-            if not ds:
-                for split, rows in practice.rows().items():
-                    self.write_rows(practice.DATASET, split, rows, replace=True)
-                ds = self.finalize_dataset(practice.DATASET, practice.DATASET, "Made-up customer messages for the Learn course. A few dev labels are wrong on purpose.",
-                                           "CC0-1.0")["id"]
-            doc = self.create_pipeline(practice.NAME, ds, ["text"], "label", template="linear", description="The practice project of the Learn course. Change anything.",
-                                       config={"fields": {"slice": "channel"}, "train": {"lr": 0.01, "batch_size": 32, "epochs": 15, "patience": 4}})
-        return {"id": doc["id"], "dataset_id": ds, "created": True}
+        ids = sorted((p.name for p in self.ws.datasets.glob(f"{practice.DATASET}-v*")), key=lambda n: (len(n), n))
+        good = next((i for i in ids if self._loads(i)), None)
+        if good:
+            return good
+        for i in ids:  # the same rows would only find the damaged version again
+            set_aside(self.ws.dataset_dir(i), self.ws.root / "damaged")
+        for split, rows in practice.rows().items():
+            self.write_rows(practice.DATASET, split, rows, replace=True)
+        return self.finalize_dataset(practice.DATASET, practice.DATASET, "Made-up customer messages for the Learn course. A few dev labels are wrong on purpose.",
+                                     "CC0-1.0")["id"]
 
     def save_plugin(self, name: str, code: str) -> dict:
         from . import plugins
@@ -501,7 +533,7 @@ class Workbench:
         self.get_run_full(run_id)
         base = self.ws.run_dir(int(run_id))
         return [{"name": p.relative_to(base).as_posix(), "bytes": p.stat().st_size} for p in sorted(base.rglob("*"))
-                if p.is_file() and p.suffix not in NOT_SHARED and p.name not in ("STOP",) and p.suffix != ".tmp"]
+                if p.is_file() and not p.name.startswith(".") and p.suffix not in NOT_SHARED and p.name not in ("STOP",) and p.suffix != ".tmp"]
 
     def run_file(self, run_id: int, name: str) -> Path:
         self.get_run_full(run_id)

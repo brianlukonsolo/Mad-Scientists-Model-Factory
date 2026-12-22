@@ -6,10 +6,11 @@ The workspace holds datasets, pipelines and runs. It defaults to %LOCALAPPDATA%\
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from .store import read_json, write_json
 
 
 def default_workspace() -> Path:
@@ -36,9 +37,7 @@ class Settings:
     def save(self) -> None:
         self.settings_file.parent.mkdir(parents=True, exist_ok=True)
         data = {"allowed_roots": self.allowed_roots, "restrict_agents": self.restrict_agents}
-        tmp = self.settings_file.with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        tmp.replace(self.settings_file)
+        write_json(self.settings_file, data)
         self._seen = self.settings_file.stat().st_mtime_ns
 
     def refresh(self) -> None:
@@ -49,7 +48,7 @@ class Settings:
             return
         if stamp != self._seen:
             self._seen = stamp
-            data = json.loads(self.settings_file.read_text(encoding="utf-8"))
+            data = read_json(self.settings_file, {})
             self.allowed_roots = list(data.get("allowed_roots", []))
             self.restrict_agents = bool(data.get("restrict_agents", False))
 
@@ -79,10 +78,10 @@ def load_settings(workspace: Path | None = None) -> Settings:
     ws.mkdir(parents=True, exist_ok=True)
     s = Settings(workspace=ws)
     if s.settings_file.exists():
-        data = json.loads(s.settings_file.read_text(encoding="utf-8"))
+        data = read_json(s.settings_file, {})
         s.allowed_roots = list(data.get("allowed_roots", []))
         s.restrict_agents = bool(data.get("restrict_agents", False))
-        s._seen = s.settings_file.stat().st_mtime_ns
+        s._seen = s.settings_file.stat().st_mtime_ns if s.settings_file.exists() else 0
     changed = False
     for root in env_roots():
         if root not in s.allowed_roots:

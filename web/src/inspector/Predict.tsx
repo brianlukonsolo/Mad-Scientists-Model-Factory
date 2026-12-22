@@ -39,7 +39,7 @@ export function TryIt({ runId }: { runId: number }) {
       <button className="btn sm" disabled={many ? !Object.values(cells).some((v) => v.trim()) : !text.trim()} onClick={() => void go()}>Predict</button>
       {err && <p className="errline">{err}</p>}
       {out && (
-        <ul className="preds">
+        <ul className="preds" aria-label="Predictions">
           {out.rows.map((p, i) => (
             <li key={i}>
               <span title={out.asked[i]}>{out.asked[i]}</span>

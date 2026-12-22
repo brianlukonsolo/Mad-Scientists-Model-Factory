@@ -72,7 +72,7 @@ class DatasetStore:
         out = []
         for d in sorted(self.ws.datasets.iterdir()):
             m = read_json(d / "manifest.json")
-            if m:
+            if isinstance(m, dict) and {"id", "created", "columns", "files"} <= m.keys():
                 out.append(self._summary(m))
         out.sort(key=lambda m: m["created"], reverse=True)
         return out

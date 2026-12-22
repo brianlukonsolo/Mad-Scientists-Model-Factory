@@ -9,7 +9,7 @@ TOPICS["workflow"] = """# Building a model with MSMF
 Every step is a tool call. Slow steps start a job or a run and return its id; poll them with
 `wait_seconds` (up to 10) instead of calling in a tight loop.
 
-To teach a person, or to look up an idea, read `msmf_course()`. To try tools without touching anyone's work, call `msmf_start_practice()`.
+To teach a person, or to look up an idea, read `msmf_course()`. To try tools without touching anyone's work, call `msmf_start_practice()`; with `lesson` it is set up for that lesson's steps.
 
 1. **Get data**
    - Real files on disk: `msmf_link_dataset(path)` (CSV, TSV, JSONL, JSON, Parquet, or image folders).

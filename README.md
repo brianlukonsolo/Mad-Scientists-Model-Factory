@@ -159,7 +159,8 @@ Press **Learn**, right beside the logo. It opens a course of **48 short lessons*
 | | |
 |---|---|
 | 🔣 **No maths needed** | Every equation comes in symbols, in plain algebra and in words, with a worked example. Point at any symbol to see what it means. |
-| 🧭 **Guided learning** | Optional. Lessons take you into the real app, highlight what to click, and notice when you have done it. |
+| 🔦 **Guided learning** | Optional. Lessons take you into the real app. The one thing to click or type into stays sharp with a ring round it, the rest of the screen is blurred, and a card beside it says exactly what to do. |
+| 🛡️ **You cannot go wrong** | Only the highlighted control works. Stray clicks, letters in a number box and wrong values are stopped, with the reason. Stuck? Press **Do it for me**. |
 | 🧪 **A practice project** | 1,760 made-up customer messages that train in seconds. Your own pipelines are left alone. |
 | 🎛️ **Diagrams you can move** | Walk down a loss curve, overfit a line, slide a filter, change a threshold. |
 | ⚗️ **Progress** | Finished lessons fill the flask. It is kept in your browser. |
@@ -503,6 +504,19 @@ flowchart LR
 ---
 
 ## 🧯 Troubleshooting
+
+### 🩹 MSMF mends most things by itself
+
+| What goes wrong | What happens |
+|---|---|
+| 🔌 The server stops or the connection drops | A banner says so and the page reconnects. Your latest changes stay in the browser, even if you reload, and are saved when MSMF is back. |
+| 🏋️ MSMF stops while a run is training | The run is marked **Interrupted**. **Resume** carries on from its last finished epoch. |
+| 📄 A file in the workspace is damaged | It is set aside as `*.damaged-…`, never deleted, and the spare copy or the pipeline's history is used instead. |
+| 🧩 One panel of the page fails | Only that panel shows an error, with a button to try again. The rest keeps working. |
+| 🎓 The practice project is changed or deleted | The guide notices, and one button puts it right. |
+| 🐳 Docker restarts | MSMF comes back by itself. To keep it off, run `docker compose stop`. |
+
+### 🔎 The rest
 
 <details>
 <summary>🎮 <b>The palette says "No NVIDIA GPU found"</b></summary>

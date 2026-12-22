@@ -3,10 +3,23 @@
 A lesson starts with `# id | Title | minutes` and a one-line summary. Its body is Markdown with $inline maths$ and blocks:
 
     :::eq       name, math, plain, words, example, symbols   an equation in symbols, plain algebra and words
-    :::try      guided steps: - [go=node:trainer; at=Learning rate; check=cfg:train.lr>=0.01] What to do
+    :::try      guided steps, one action each: - [go=node:trainer; at=Learning rate; do=set:train.lr=0.01] What to do and why
     :::quiz     Q: question, - wrong, + right, A: explanation
     :::demo     neuron | caption                              an interactive diagram
     :::key      the idea to take away
+
+A guided step says where to go (`go=node:x` or `go=tab:x`), which control to show (`at=`, by the words on the screen) and what
+the person does with it. Without `do` the step is for looking. The app checks the rest:
+
+    do=set:train.lr=0.01    change a pipeline setting to this value, by typing or choosing
+    do=pick:4               the same for a box that is not part of the pipeline
+    do=fill:some text       type anything; the text is what "Do it for me" types
+    do=change:a|b|c         replace the value with another one from this list
+    do=press                press it; with `wait=words` the step lasts until those words show, with `wait=!words` until they are gone
+    do=run, do=job          press it and wait for the run or the job to finish
+
+Two optional lines come before the steps. `setup: train.lr=0.001; ...` changes the practice project before the lesson, which always
+starts from the same settings. `needs: run` makes sure that there is a trained model to look at.
 
 Each part file starts with `@part id | Title | colour | summary`.
 """
@@ -14,6 +27,7 @@ Each part file starts with `@part id | Title | colour | summary`.
 from __future__ import annotations
 
 import functools
+import json
 import re
 import zlib
 from pathlib import Path
@@ -25,7 +39,8 @@ DEMOS = ("neuron", "descent", "softmax", "activation", "size", "overfit", "thres
          "quantise", "clusters")
 NODES = ("data", "fields", "split", "features", "layers", "output", "trainer", "evaluator", "export")
 TABS = ("data", "training", "evaluation", "errors", "runs", "releases", "card", "jobs", "activity", "workspace")
-CHECK = re.compile(rf"(run|node:({'|'.join(NODES)})|tab:({'|'.join(TABS)})|cfg:[a-z_.0-9]+(=|>=|<=)[\w.\-]+)$")
+GO = re.compile(rf"(node:({'|'.join(NODES)})|tab:({'|'.join(TABS)}))$")
+DO = re.compile(r"(run|job|press|set:[a-z_.0-9]+=[\w.\-]+|pick:[\w.\-]+|fill:.{3,}|change:\w+(\|\w+)+)$")
 
 
 def _fields(lines: list[str]) -> dict[str, str]:
@@ -51,15 +66,33 @@ def _equation(lines: list[str]) -> dict:
 
 
 def _steps(lines: list[str]) -> dict:
-    steps = []
+    steps, setup, needs = [], {}, False
     for line in lines:
+        if line.startswith("setup:"):
+            setup = {k.strip(): _value(v.strip()) for k, v in (p.split("=", 1) for p in line[6:].split(";"))}
+            continue
+        if line.strip() == "needs: run":
+            needs = True
+            continue
         m = re.match(r"-\s*(?:\[([^\]]*)\]\s*)?(.+)$", line)
         if m:
             opts = dict(p.strip().split("=", 1) for p in (m[1] or "").split(";") if p.strip())
-            steps.append({"text": m[2], "go": opts.get("go"), "at": opts.get("at"), "check": opts.get("check")})
+            steps.append({"text": m[2], "go": opts.get("go"), "at": opts.get("at"), "do": opts.get("do"), "wait": opts.get("wait")})
         elif line.strip():
             steps[-1]["text"] += " " + line.strip()
-    return {"type": "try", "steps": steps}
+    return {"type": "try", "steps": steps, "setup": setup, "needs_run": needs}
+
+
+def _value(text: str):
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        return text
+
+
+def setup(id: str) -> dict:
+    """What a lesson changes in the practice project before its first guided step: {"train.lr": 0.001}."""
+    return next((b["setup"] for b in lesson(id)["blocks"] if b["type"] == "try"), {})
 
 
 def _quiz(lines: list[str]) -> dict:

@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 
 export function Stepper({ value, min, max, onChange, size = "lg", label }: {
   value: number; min: number; max: number; onChange: (v: number) => void; size?: "lg" | "sm"; label: string;
@@ -37,24 +38,48 @@ export function Switch({ checked, onChange, label, hint }: { checked: boolean; o
   );
 }
 
-/** A number box that only commits valid values, on blur or Enter. */
+const PARTIAL = /^-?\d*\.?\d*(e[-+]?\d*)?$/i, PARTIAL_INT = /^-?\d*$/;
+
+/** A number box that takes nothing but a number in range. Enter or leaving the box commits it; what cannot be used is refused, and it
+ *  says why instead of quietly changing the value. */
 export function NumberInput({ value, onChange, min, max, step, width, ariaLabel, integer }: {
   value: number; onChange: (v: number) => void; min?: number; max?: number; step?: number; width?: number; ariaLabel: string; integer?: boolean;
 }) {
   const [text, setText] = useState(String(value));
-  useEffect(() => setText(String(value)), [value]);
-  const commit = () => {
-    let v = Number(text);
-    if (text.trim() === "" || Number.isNaN(v)) return setText(String(value));
-    if (integer) v = Math.round(v);
-    if (min != null) v = Math.max(min, v);
-    if (max != null) v = Math.min(max, v);
-    setText(String(v));
+  const [why, setWhy] = useState<string | null>(null);
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => { setText(String(value)); setWhy(null); }, [value]);
+  useEffect(() => {
+    if (!why) return;
+    const t = window.setTimeout(() => setWhy(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [why]);
+  const problem = (v: number) => (text.trim() === "" || !Number.isFinite(v) ? "Type a number." : min != null && v < min ? `The lowest value is ${min}.` : max != null && v > max ? `The highest value is ${max}.` : null);
+  const commit = (leaving: boolean) => {
+    const v = Number(text);
+    const bad = problem(v);
+    if (bad) {
+      setWhy(leaving ? `${bad} It stays at ${value}.` : bad);
+      if (leaving) setText(String(value));
+      return;
+    }
+    setText(String(v)); setWhy(null);
     if (v !== value) onChange(v);
   };
+  const type = (raw: string) => {
+    const t = raw.trim();
+    if (t.includes(",")) return setWhy(integer ? "Type the number without commas." : "Use a point for decimals, as in 0.01.");
+    if (!(integer ? PARTIAL_INT : PARTIAL).test(t)) return setWhy(integer && /^-?[\d.]+$/.test(t) ? "Only whole numbers fit here." : "Only a number fits here.");
+    if (t.startsWith("-") && min != null && min >= 0) return setWhy(`The lowest value is ${min}.`);
+    setText(t); setWhy(null);
+  };
+  const at = why ? box.current?.getBoundingClientRect() : null;
   return (
-    <input className="num" type="text" inputMode="decimal" aria-label={ariaLabel} value={text} style={width ? { width } : undefined}
-      onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === "Enter") commit(); }} data-step={step} />
+    <>
+      <input ref={box} className="num" type="text" inputMode={integer ? "numeric" : "decimal"} autoComplete="off" maxLength={24} aria-label={ariaLabel} aria-invalid={!!why} value={text} style={width ? { width } : undefined}
+        onChange={(e) => type(e.target.value)} onBlur={() => commit(true)} onKeyDown={(e) => { if (e.key === "Enter") commit(false); }} data-step={step} />
+      {at && at.width > 0 && createPortal(<div className="numwhy" role="alert" style={{ top: at.bottom + 6, right: Math.max(8, window.innerWidth - at.right) }}>{why}</div>, document.body)}
+    </>
   );
 }
 

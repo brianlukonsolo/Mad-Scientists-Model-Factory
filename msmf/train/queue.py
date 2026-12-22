@@ -8,6 +8,7 @@ and stop runs through the same files, and one of them takes over if the holder g
 from __future__ import annotations
 
 import json
+import logging
 import subprocess
 import sys
 import threading
@@ -18,6 +19,14 @@ from ..store import ACTOR, FileLock, Workspace, next_number, now_iso, read_json,
 
 FINAL = {"done", "failed", "stopped", "cancelled", "interrupted"}
 KILL_AFTER = 60.0  # seconds a run gets to stop by itself
+
+
+log = logging.getLogger("msmf")
+
+
+def usable(r: object) -> bool:
+    """Whether a run.json holds what every list of runs needs."""
+    return isinstance(r, dict) and {"id", "status", "config"} <= r.keys() and "template" in (r["config"].get("model") or {})
 
 
 class RunManager:
@@ -56,7 +65,7 @@ class RunManager:
             self.cv.notify_all()
 
     def create(self, config: dict, pipeline_id: str | None, tags: dict | None = None) -> dict:
-        run_id = next_number(self.ws.root / "run_counter.json")
+        run_id = next_number(self.ws.root / "run_counter.json", lambda n: self.ws.run_dir(n).exists())
         rdir = self.ws.run_dir(run_id)
         (rdir / "logs").mkdir(parents=True)
         run = {"id": run_id, "number": run_id, "name": config.get("name", f"Run {run_id}"), "status": "queued", "created": now_iso(),
@@ -94,7 +103,7 @@ class RunManager:
                 hit = self._cache.get(d.name)
             if not hit or hit[0] != stamp:
                 r = read_json(p)
-                if not r:
+                if not usable(r):
                     continue
                 hit = (stamp, r | (read_json(notes) or {}))
                 with self._cache_lock:
@@ -176,7 +185,7 @@ class RunManager:
         write_json(self.current_file, {"run_id": None})
         for d in sorted(self.ws.runs.iterdir()):
             r = read_json(d / "run.json")
-            if not r:
+            if not usable(r):
                 continue
             if r["status"] == "running":
                 r.update(status="interrupted", error="The server stopped while this run was training. Resume it to continue from its "
@@ -197,30 +206,37 @@ class RunManager:
 
     def _loop(self) -> None:
         while not self._closed:
-            if not self.is_owner:
-                self.is_owner = self._owner.acquire(blocking=False)
-                if not self.is_owner:
-                    time.sleep(2.0)
-                    continue
-                self._recover()
-            run_id = self._next()
-            if run_id is None:
-                with self.cv:
-                    if not self._closed and not self.queue:
-                        self.cv.wait(timeout=1.0)  # another process may have queued a run
-                continue
             try:
-                self._train(run_id)
-            except Exception as e:  # noqa: BLE001 - one broken run must not stop the queue
-                rdir = self.ws.run_dir(run_id)
-                r = read_json(rdir / "run.json")
-                if r:
-                    r.update(status="failed", finished=now_iso(), error=f"Could not start training: {type(e).__name__}: {e}")
-                    write_json(rdir / "run.json", r)
-            finally:
-                write_json(self.current_file, {"run_id": None})
+                self._turn()
+            except Exception:  # a full disk or a bad file must not end the queue for good
+                log.exception("The training queue had a problem and carries on.")
+                time.sleep(2.0)
         if self.is_owner:
             self._owner.release()
+
+    def _turn(self) -> None:
+        if not self.is_owner:
+            self.is_owner = self._owner.acquire(blocking=False)
+            if not self.is_owner:
+                time.sleep(2.0)
+                return
+            self._recover()
+        run_id = self._next()
+        if run_id is None:
+            with self.cv:
+                if not self._closed and not self.queue:
+                    self.cv.wait(timeout=1.0)  # another process may have queued a run
+            return
+        try:
+            self._train(run_id)
+        except Exception as e:  # noqa: BLE001 - one broken run must not stop the queue
+            rdir = self.ws.run_dir(run_id)
+            r = read_json(rdir / "run.json")
+            if r:
+                r.update(status="failed", finished=now_iso(), error=f"Could not start training: {type(e).__name__}: {e}")
+                write_json(rdir / "run.json", r)
+        finally:
+            write_json(self.current_file, {"run_id": None})
 
     def _train(self, run_id: int) -> None:
         rdir = self.ws.run_dir(run_id)

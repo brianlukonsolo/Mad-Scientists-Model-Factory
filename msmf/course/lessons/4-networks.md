@@ -43,10 +43,14 @@ The first hidden layer is usually the largest, because it connects to every inpu
 Bigger is not always better. On the practice data, a network with half a million parameters scores 78%, only a point or so above the linear model with 2,740. When the pattern is simple or the data is scarce, extra size has nothing to learn from.
 
 :::try
-- [go=node:layers; at=Dense network; check=cfg:model.template=mlp] Choose the Dense network family. Click a bar in the picture to edit that layer. Units is its width.
-- [go=node:layers; at=Trainable parameters] Change the first layer's units and watch Trainable parameters. Then do the same with the last layer. The first one matters far more.
-- [at=Run pipeline; check=run] Run the pipeline.
-- [go=tab:runs; check=tab:runs] Open the Runs tab. Compare the test score of this run with your linear one. Was the larger model worth it?
+setup: train.lr=0.0003; train.batch_size=128; train.epochs=20; train.patience=3
+- [go=node:layers; at=Dense network; do=set:model.template=mlp] Switch to a network with hidden layers.
+- [go=node:layers; at=Layer 1 units; do=set:model.hidden.0.units=1024] Units is the width of a layer. Double the width of the first one, from 512 to 1024.
+- [go=node:layers; at=Trainable parameters] The count roughly doubled, because every input connects to every unit of the first layer.
+- [go=node:layers; at=Layer 3 units; do=set:model.hidden.2.units=256] Now double the last hidden layer, from 128 to 256.
+- [go=node:layers; at=Trainable parameters] This time the count hardly moved. The first layer matters far more.
+- [at=Run pipeline; do=run] Train the network.
+- [go=tab:runs] Compare the test score of this run with your linear one. Was the larger model worth it?
 :::
 
 :::quiz
@@ -85,7 +89,9 @@ It looks too simple to matter, but it lets a neuron be **off** for some inputs a
 GELU is the default in MSMF, and there is rarely a reason to change it. The choice between ReLU, GELU and SiLU usually makes less difference than the learning rate.
 
 :::try
-- [go=node:layers; at=Layer 1 activation; check=cfg:model.template=mlp] With Dense network chosen, find the Activation column. Each layer has its own.
+setup: model.template=mlp
+- [go=node:layers; at=Layer 1 activation; do=set:model.hidden.0.activation=relu] Each layer has its own activation function. Change the first one from GELU to ReLU.
+- [go=node:layers; at=Trainable parameters] The number of parameters did not change. An activation function has nothing to learn.
 :::
 
 :::quiz
@@ -197,8 +203,10 @@ symbols:
 This also gives the blame a direct road back to the first layers, so it does not fade. Networks with 100 layers became trainable this way, and every large language model uses it.
 
 :::try
-- [go=node:layers; at=Normalization; check=cfg:model.template=mlp] With Dense network chosen, find Normalization. Layer norm is the default. Try None on a network of 6 or more layers, and training often becomes slower or unstable.
-- [go=node:layers; at=Skip connections] Skip connections only apply between layers of equal width, so use the Constant shape with them.
+setup: model.template=mlp
+- [go=node:layers; at=Normalization] Layer norm is the default. Without any, networks of 6 or more layers often train slowly or become unstable.
+- [go=node:layers; at=Constant; do=set:model.hidden.1.units=512] Skip connections only work between layers of equal width, so make every layer the same width.
+- [go=node:layers; at=Skip connections; do=set:model.residual=true] Now turn them on.
 :::
 
 :::quiz
@@ -245,10 +253,12 @@ Instead of telling the model that the answer is 100% refund, say that it is 90% 
 Everything above works around having too few examples. New examples, or sensible variations of existing ones (**data augmentation**), usually help more. Photos can be flipped and cropped. Text is harder to vary safely, because one changed word can change the label.
 
 :::try
-- [go=node:layers; at=Layer 1 dropout; check=cfg:model.template=mlp] With Dense network chosen, set the dropout of the first layer to 0.4.
-- [go=node:trainer; at=Weight decay; check=node:trainer] Find Weight decay in the Trainer block.
-- [go=node:output; at=Label smoothing; check=node:output] Label smoothing is in the Output block.
-- [at=Run pipeline; check=run] Run the pipeline. In the Training tab, compare the gap between train and dev loss with an earlier Dense network run. More dropout usually narrows it.
+setup: train.lr=0.0003; train.batch_size=128; train.epochs=20; train.patience=3; model.template=mlp
+- [go=node:layers; at=Layer 1 dropout; do=set:model.hidden.0.dropout=0.4] Switch off 40% of the first layer's units at random in every step.
+- [go=node:trainer; at=Weight decay] Weight decay pulls every weight a little towards zero.
+- [go=node:output; at=Label smoothing] Label smoothing stops the model from aiming for 100% certainty.
+- [at=Run pipeline; do=run] Train it.
+- [go=tab:training; at=Loss] Look at the gap between the train and dev lines. More dropout usually narrows it.
 :::
 
 :::quiz
@@ -315,7 +325,7 @@ symbols:
 Now and then a strange batch gives an enormous gradient that would throw the model off course. **Clipping** shortens any gradient longer than a limit, keeping its direction. MSMF clips at a length of 1.
 
 :::try
-- [go=node:trainer; at=Warm-up share; check=node:trainer] Find Warm-up share in the Trainer block. 0.05 means that the first 5% of the steps warm up.
+- [go=node:trainer; at=Warm-up share] 0.05 means that the learning rate climbs during the first 5% of the steps, and then slowly falls.
 :::
 
 :::quiz

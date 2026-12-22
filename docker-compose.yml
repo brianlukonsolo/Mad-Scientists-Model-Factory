@@ -11,6 +11,7 @@ services:
     build: .
     image: msmf:latest
     init: true                      # reaps the training processes cleanly
+    restart: unless-stopped         # comes back by itself after a crash or a reboot, and stays off once you stop it
     shm_size: "2gb"
     ports:
       - "127.0.0.1:8740:8740"       # this computer only

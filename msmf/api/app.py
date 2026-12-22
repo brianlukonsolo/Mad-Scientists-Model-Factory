@@ -19,7 +19,7 @@ from starlette.routing import Route
 from .. import APP_NAME, __version__
 from ..config import Settings
 from ..service import Factory
-from ..store import ACTOR
+from ..store import ACTOR, explain
 from ..train.queue import FINAL
 from ..workbench import PipelineConflict
 
@@ -242,6 +242,10 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
     async def validation_error(_, exc: ValidationError):
         return JSONResponse({"detail": "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())}, status_code=422)
 
+    @app.exception_handler(Exception)  # anything nobody expected: the server logs it, stays up and says what it can
+    async def surprise(_, exc: Exception):
+        return JSONResponse({"detail": explain(exc)}, status_code=500)
+
     # MCP endpoint (Streamable HTTP), registered before the front end's catch-all route.
     for r in mcp_app.routes:
         if isinstance(r, Route):
@@ -331,8 +335,8 @@ def create_app(settings: Settings, factory: Factory | None = None) -> FastAPI:
         return f.course(lesson)
 
     @app.post("/api/course/practice")
-    def practice():
-        return f.start_practice()
+    def practice(lesson: str | None = None, step: int = 0):
+        return f.start_practice(lesson, step)
 
     @app.get("/api/fs/browse")
     def browse(path: str | None = None):

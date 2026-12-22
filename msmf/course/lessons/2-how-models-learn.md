@@ -31,7 +31,7 @@ The weights and the bias together are the model's **parameters**. Learning means
 The model you trained has one neuron for each label, all reading the same input. That is a **layer** of four neurons, and the whole model is called a **linear model**. With 684 words and phrases as inputs and 4 labels, it has 684 × 4 weights plus 4 biases, which is 2,740 parameters.
 
 :::try
-- [go=node:layers; at=Trainable parameters; check=node:layers] Open the model block and find Trainable parameters. This counts every weight and bias. Before the first run it is an upper limit, because the number of different words is not known yet.
+- [go=node:layers; at=Trainable parameters] This counts every weight and bias in the model. Before a run it is an upper limit, because the number of different words is not known yet.
 :::
 
 :::quiz
@@ -81,7 +81,11 @@ example: For z = 2, e^(-2) is 0.135, so the result is 1 ÷ 1.135 = 0.88, or 88%.
 :::
 
 :::try
-- [go=node:export; at=Inputs to predict; check=node:export] In the Export block, under Try the model, set Labels to show to 4, type a vague message such as "it arrived but it does not work", and press Predict. The four numbers are the softmax output, and they add up to 100%.
+needs: run
+- [go=node:export; at=Labels to show; do=pick:4] Ask to see all 4 labels instead of the top 3.
+- [go=node:export; at=Inputs to predict; do=fill:it arrived but it does not work] Type a vague message, one that could belong to two labels.
+- [go=node:export; at=Predict; do=press; wait=Predictions] Ask the model for its answer.
+- [go=node:export; at=Predictions] The four percentages are the softmax output. They add up to 100%, give or take the rounding.
 :::
 
 :::quiz
@@ -147,8 +151,9 @@ symbols:
 Squaring makes one big miss worse than several small ones: an error of 10 costs 100, but ten errors of 1 cost only 10 in total.
 
 :::try
-- [go=node:output; at=Loss; check=node:output] The Output block names the loss that MSMF picked for your task.
-- [go=tab:training; at=Epochs; check=tab:training] In the Training tab, read the Train loss column from top to bottom. It falls with each pass over the data.
+needs: run
+- [go=node:output; at=Loss] This is the loss that MSMF picked for your task.
+- [go=tab:training; at=Epochs] Read the Train loss column from top to bottom. It falls with each pass over the data.
 :::
 
 :::quiz
@@ -195,10 +200,11 @@ This is the most important setting in all of training.
 Good values depend on the model. Roughly 0.001 to 0.01 suits a linear model, 0.0003 a network of dense layers, and 0.00003 a large pretrained model. You will often see these written as 3e-4, which means 3 with the decimal point moved four places to the left: 0.0003.
 
 :::try
-- [go=node:trainer; at=Learning rate; check=cfg:train.lr<=0.0001] Make the learning rate far too small: set it to 0.00001.
-- [at=Run pipeline; check=run] Run the pipeline.
-- [go=tab:training; check=tab:training] The loss barely moves from where it started, about 1.39. The model needed more or larger steps than it was given. Test accuracy ends near 33%, hardly better than guessing.
-- [go=node:trainer; at=Learning rate; check=cfg:train.lr=0.01] Set the learning rate back to 0.01, so that the next lessons work as described.
+- [go=node:trainer; at=Learning rate; do=set:train.lr=0.00001] Make the learning rate far too small on purpose: a thousand times smaller.
+- [at=Run pipeline; do=run] Train with the tiny steps.
+- [go=tab:training; at=Loss] The loss barely moves from where it started, about 1.39. The model needed more steps, or larger ones.
+- [go=tab:evaluation; at=Accuracy] Test accuracy ends near 33%, hardly better than guessing.
+- [go=node:trainer; at=Learning rate; do=set:train.lr=0.01] Put the learning rate back to 0.01.
 :::
 
 :::quiz
@@ -242,8 +248,10 @@ The examples are shuffled before every epoch, so that the batches differ each ti
 - The limit is **memory**. If you see an "out of memory" error, halve the batch size first.
 
 :::try
-- [go=node:trainer; at=Batch size; check=node:trainer] Find Batch size and Most epochs in the Trainer block. With 1,200 training rows and a batch of 32, how many steps happen in one epoch?
-- [at=Check shapes] Press Check shapes at the top. It sends one batch through the model and measures the time and memory, without training anything.
+- [go=node:trainer; at=Batch size] The model reads 32 messages, then takes one step.
+- [go=node:trainer; at=Most epochs] It goes through all the data at most 15 times. With 1,200 training rows and a batch of 32, how many steps happen in one epoch?
+- [at=Check shapes; do=press; wait=Measured, per batch] Check shapes sends one batch through the model without training anything.
+- [go=node:layers; at=Measured, per batch] This is how long one batch took on your computer.
 :::
 
 :::quiz
@@ -277,8 +285,9 @@ Why two hidden sets? Each time you pick the best of several models using the dev
 - **Tiny or missing labels.** If a label has only three examples in the test set, its score is mostly luck.
 
 :::try
-- [go=node:split; check=node:split] Open the Split block. The practice data has 1,200 train, 240 dev and 320 test rows. Here the files decide the split.
-- [go=node:split; at=Run checks] Press Run checks. MSMF looks for test rows that repeat training rows, groups that leak across, and rare labels.
+- [go=node:split] The practice data has 1,200 train, 240 dev and 320 test rows. Here the files decide the split.
+- [go=node:split; at=Run checks; do=press; wait=Run checks again] MSMF can look for test rows that repeat training rows, groups that leak across, and rare labels.
+- [go=node:split; at=Data checks] Read the results. Pass means that nothing needs fixing.
 :::
 
 ## When data is scarce: cross-validation
@@ -325,10 +334,12 @@ During training, the dev score usually improves, levels off, then gets worse as 
 Textbooks use the words **bias** and **variance**. Bias, in this sense, is error from a model too simple for the pattern. Variance is error from a model that changes too much with the particular examples it saw. Making a model more flexible lowers the first and raises the second. (This bias has nothing to do with the bias $b$ inside a neuron.)
 
 :::try
-- [go=node:layers; at=Large; check=cfg:model.template=mlp] Choose Dense network as the model family, then choose the Large preset. That is about 1.4 million parameters for 1,200 messages, so it has plenty of room to memorise.
-- [at=Run pipeline; check=run] Run the pipeline.
-- [go=tab:training; check=tab:training] Compare the two loss lines. The train loss keeps falling towards zero, while the dev loss levels off and may rise. The table marks the best epoch, and that is the one MSMF keeps.
-- [go=node:layers; at=Linear; check=cfg:model.template=linear] Set the model family back to Linear.
+setup: train.lr=0.0003; train.batch_size=128; train.epochs=20; train.patience=3
+- [go=node:layers; at=Dense network; do=set:model.template=mlp] Switch from the linear model to a network with hidden layers.
+- [go=node:layers; at=Large; do=set:model.hidden.0.units=1024] Pick the largest preset. That is about 1.4 million parameters for 1,200 messages, so it has plenty of room to memorise.
+- [at=Run pipeline; do=run] Train it.
+- [go=tab:training; at=Loss] The train loss keeps falling towards zero, while the dev loss levels off and may rise. That gap is overfitting.
+- [go=tab:training; at=Epochs] The last row marked best is the version MSMF keeps, so the later memorising does no harm.
 :::
 
 :::quiz

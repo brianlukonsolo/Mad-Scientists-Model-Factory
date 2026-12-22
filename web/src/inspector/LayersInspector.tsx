@@ -87,7 +87,7 @@ function FamilyStack() {
   const rows = est?.ready && !est.layers.some((r) => r.name.startsWith("Layer ")) ? familyRows(est.layers) : null;
   if (!rows) return null;
   return (
-    <div className="stack-card">
+    <div className="stack-card" role="group" aria-label="Layers of this model">
       <div className="stack-cols"><span>Layer</span><span>Width, to scale</span><span>Units, params</span></div>
       <LayerStack rows={rows} width={318} variant="full" />
     </div>

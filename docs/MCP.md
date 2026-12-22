@@ -91,7 +91,7 @@ The server teaches itself: call **`msmf_guide`** first. Topics: `workflow`, `dat
 | 📦 **Ship** | `msmf_export_model` · `msmf_list_run_files` · `msmf_read_run_file` · `msmf_release_model` · `msmf_list_releases` · `msmf_rollback_model` |
 | ⏱️ **Jobs** | `msmf_get_job` · `msmf_list_jobs` · `msmf_cancel_job` |
 | 💾 **Back up** | `msmf_backup_workspace` · `msmf_list_backups` · `msmf_restore_backup` |
-| 🧭 **Orientation** | `msmf_guide` · `msmf_course` (48 machine learning lessons) · `msmf_start_practice` (a small project to try things on) · `msmf_status` · `msmf_activity` (what people and agents did) |
+| 🧭 **Orientation** | `msmf_guide` · `msmf_course` (48 machine learning lessons) · `msmf_start_practice` (a small project to try things on; with `lesson` it is set up for that lesson, and repaired if it is damaged) · `msmf_status` · `msmf_activity` (what people and agents did) |
 | 🗑️ **Delete** | `msmf_delete` (needs `confirm=true`; cannot be undone) |
 
 Every tool carries MCP annotations: 📖 read-only, ✏️ writes, 🌍 reaches the internet (search, download), 💣 destructive (`msmf_delete` only).

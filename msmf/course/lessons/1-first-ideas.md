@@ -20,9 +20,9 @@ The goal is never to do well on the examples you already have. You know those an
 If a short rule solves the problem, write the rule. It is cheaper, faster and easier to explain. Machine learning earns its place when the rules are too many or too fuzzy to write down, and when you have examples of the right answer.
 
 :::try
-- [go=node:data] This is the practice project: made-up customer messages. The canvas shows one block for each stage of building a model. The first block, Data source, holds the examples.
-- [go=node:layers; check=node:layers] Click the model block on the canvas. This is the part that learns.
-- [go=node:evaluator; check=node:evaluator] Click the Evaluator block. This is where the finished model is tested on messages it has never seen.
+- [go=node:data] The Data source block holds the examples. This is the practice project: 1,760 made-up customer messages.
+- [go=node:layers] This block is the model, the part that learns. Every other block prepares something for it or checks its work.
+- [go=node:evaluator] The Evaluator block tests the finished model on messages it has never seen.
 :::
 
 :::quiz
@@ -63,8 +63,10 @@ A model learns to copy whoever wrote the labels, including their mistakes. If tw
 Suppose you add a column called `refund_date`. It is only filled in for refunds. The model would score almost perfectly and be useless, because a new message has no refund date yet. This is called **leakage**. For every input, ask: will I really know this at the moment I need the prediction?
 
 :::try
-- [go=node:fields; check=node:fields] Open the Field map block. Each column has a role. `text` is the input, `label` is what the model predicts, and `channel` is the slice.
-- [go=tab:data; check=tab:data] Open the Rows tab at the bottom and read some messages. Try to guess the label before you look at it. Some messages mention two subjects, and those are harder.
+- [go=node:fields; at=Role of text] The Field map gives every column a role. `text` is the input: what the model reads.
+- [go=node:fields; at=Role of label] `label` is what the model has to predict.
+- [go=node:fields; at=Role of channel] `channel` is a slice. The model does not read it. It is used later to compare the score for email, chat and phone.
+- [go=tab:data] Read a few messages, and try to guess the label before you look at it. Some messages mention two subjects, and those are harder.
 :::
 
 :::quiz
@@ -105,8 +107,9 @@ The program acts, receives a reward or a penalty, and gradually finds better way
 You will meet the last three again near the end of the course. Until then, everything is supervised.
 
 :::try
-- [go=node:output; check=node:output] Open the Output block. The task here is Classification with 4 output units, one for each label. If the target were a number, it would say Regression and have one unit.
-- [go=node:fields; at=Task] The Field map block has a Task setting. MSMF works the task out from your label column, and you can override it here.
+- [go=node:output; at=Task] The task here is Classification, because the answer is one of a few labels. If the answer were a number, it would say Regression.
+- [go=node:output; at=Output units] There are 4 output units, one for each label.
+- [go=node:fields; at=Task] MSMF works the task out from your label column. If it ever guesses wrong, this is where you correct it.
 :::
 
 :::quiz
@@ -199,11 +202,15 @@ When it finishes, the Evaluation tab shows **accuracy** on the test messages: th
 There are four labels, so guessing at random gets about 25%. Anything well above that has been learned from the examples.
 
 :::try
-- [go=node:trainer; at=Learning rate; check=cfg:train.lr=0.01] Open the Trainer block. Check that the learning rate is 0.01.
-- [at=Run pipeline; check=run] Press Run pipeline at the top right. It takes a few seconds once it starts.
-- [go=tab:training] Look at the Training tab. The train loss and the dev loss both fall, quickly at first and then slowly.
-- [go=tab:evaluation; at=Accuracy; check=tab:evaluation] Open the Evaluation tab. Accuracy should be about 77%, far above the 25% of guessing. Next to it, the baseline shows what a model that learned nothing would score.
-- [go=node:export; at=Inputs to predict] Try the model yourself. In the Export block, under Try the model, type a message such as "my parcel is broken" and press Predict.
+setup: train.lr=0.001
+- [go=node:trainer; at=Learning rate; do=set:train.lr=0.01] The learning rate is how big a step the model takes each time it corrects itself. Change it to 0.01.
+- [at=Run pipeline; do=run] Now train the model. It takes a few seconds once it starts.
+- [go=tab:training; at=Loss] The loss measures how wrong the model is. Both lines fall, quickly at first and then slowly.
+- [go=tab:evaluation; at=Accuracy] Accuracy on messages the model never saw should be about 77%.
+- [go=tab:evaluation; at=Baseline] The baseline is what a model that learned nothing would score. Yours is far above it.
+- [go=node:export; at=Inputs to predict; do=fill:my parcel is broken] Now use your model. Type a message of your own.
+- [go=node:export; at=Predict; do=press; wait=Predictions] Ask the model for its answer.
+- [go=node:export; at=Predictions] This is the label the model chose, and how sure it is.
 :::
 
 :::quiz

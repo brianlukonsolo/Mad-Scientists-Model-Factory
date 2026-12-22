@@ -37,7 +37,7 @@ function Panel({ title, children, className, aside }: { title: string; children:
 function Elapsed({ start, end }: { start: number | null; end?: number }) {
   const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => { if (end) return; const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t); }, [end]);
-  return <>{start ? duration((end ?? now) - start) : "–"}</>;
+  return <>{start ? duration(Math.max(0, (end ?? now) - start)) : "–"}</>;
 }
 
 function Training() {

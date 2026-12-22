@@ -20,7 +20,7 @@ from pydantic import Field, ValidationError
 
 from . import __version__
 from .service import Factory
-from .store import ACTOR
+from .store import ACTOR, explain
 
 READ = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 ADD = ToolAnnotations(read_only_hint=False, destructive_hint=False, idempotent_hint=False, open_world_hint=False)
@@ -59,6 +59,8 @@ def build_mcp(factory: Factory) -> MCPServer:
                 raise ToolError("Invalid config: " + "; ".join(f"{'.'.join(map(str, x['loc']))}: {x['msg']}" for x in e.errors())) from None
             except (ValueError, KeyError, FileNotFoundError, TimeoutError) as e:
                 raise ToolError(str(e).strip("'\"")) from None
+            except (OSError, MemoryError) as e:
+                raise ToolError(explain(e)) from e
 
         return runner()
 
@@ -77,10 +79,11 @@ def build_mcp(factory: Factory) -> MCPServer:
         return await call(factory.course_text, lesson) if lesson else await call(factory.course)
 
     @mcp.tool(annotations=ADD)
-    async def msmf_start_practice() -> dict:
+    async def msmf_start_practice(lesson: str | None = None, step: int = 0) -> dict:
         """Create the course's practice project (1,760 made-up customer messages and a linear model that trains in seconds), or
-        return it if it exists. Good for trying tools without touching anyone's work."""
-        return await call(factory.start_practice)
+        return it if it exists. A missing or damaged part is repaired. Good for trying tools without touching anyone's work.
+        With a lesson id, its settings are first put to what that lesson expects before guided step `step`, counted from 0."""
+        return await call(factory.start_practice, lesson, step)
 
     @mcp.tool(annotations=READ)
     async def msmf_status() -> dict:

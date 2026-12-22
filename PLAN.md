@@ -527,3 +527,9 @@ Each milestone ends with something usable.
 - **A course inside the app.** 48 lessons in Markdown under `msmf/course/lessons`, served to the canvas and to agents from the same files.
 - **Maths without a library.** `msmf/course/maths.py` reads a small LaTeX-like notation into a tree in which every symbol carries its explanation. The tests fail when a symbol has none.
 - **Guided mode uses the real app.** Steps point at controls by their visible names and check the real state (a setting, an open tab, a finished run), on a practice project that is created once.
+
+### Spotlight and recovery (2026-12-22)
+
+- **One checkable action per step.** The guide knows the exact control and the wanted value, so it can light it up, refuse anything else, do it for the person, and tell when it is done.
+- **A guard, not disabled buttons.** Events are stopped at the window before the app sees them, so the app needs no guided-mode code. It is lifted while a save conflict is open.
+- **Nothing is thrown away.** Damaged files are set aside and replaced from a spare or from history. Unsaved edits wait in the browser and are merged when the server is back.

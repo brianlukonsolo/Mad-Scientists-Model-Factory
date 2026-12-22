@@ -164,17 +164,34 @@
 .dcolsbar { display: flex; align-items: flex-end; gap: 6px; height: 68px; }
 .dcolsbar i { flex: 1; border-radius: 4px 4px 0 0; transition: height .2s; }
 
-/* ---------- guided mode ---------- */
-.guide { background: var(--paper); border-bottom: 1.5px solid var(--ink); padding: 12px 18px; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px 18px; align-items: center; }
-.guide-dots { display: grid; gap: 4px; align-self: center; }
-.guide-dots i { width: 8px; height: 8px; border-radius: 50%; border: 1.5px solid #A9B4AE; }
-.guide-dots .past { background: var(--primary); border-color: var(--primary); }
-.guide-dots .now { background: var(--layer); border-color: var(--layer); }
-.guide-body small { color: var(--muted); font-size: 12.5px; }
-.guide-body .md { font-size: 15px; line-height: 1.5; max-width: 78ch; }
-.guide-btns { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; max-width: 280px; }
-.guide-ring { position: fixed; z-index: 40; pointer-events: none; border: 3px solid var(--layer); border-radius: 13px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--layer) 22%, transparent); animation: guide-in .35s ease-out; }
-@keyframes guide-in { from { transform: scale(1.12); opacity: 0; } }
+/* ---------- guided mode: one thing in the light, the rest blurred ---------- */
+.spot-scrim { position: fixed; inset: 0; z-index: 70; background: rgba(232, 238, 234, .34); -webkit-backdrop-filter: blur(2.5px); backdrop-filter: blur(2.5px); cursor: not-allowed; }
+.spot-ring { position: fixed; z-index: 72; pointer-events: none; border: 3px solid var(--layer); border-radius: 12px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--layer) 24%, transparent); animation: spot-in .32s ease-out; }
+@keyframes spot-in { from { transform: scale(1.1); opacity: 0; } }
+.spot-card { position: fixed; z-index: 80; width: min(350px, calc(100vw - 28px)); max-height: calc(100vh - 28px); overflow: visible; display: grid; gap: 10px; padding: 14px 16px; background: var(--paper); border: 1.5px solid var(--ink); border-radius: 12px; outline: none; }
+.spot-card::before { content: ""; position: absolute; width: 14px; height: 14px; background: var(--paper); border: solid var(--ink); border-width: 1.5px 0 0 1.5px; }
+.spot-card[data-side="none"]::before { display: none; }
+.spot-card[data-side="right"]::before { left: -8.5px; top: calc(var(--tip) - 7px); transform: rotate(-45deg); }
+.spot-card[data-side="left"]::before { right: -8.5px; top: calc(var(--tip) - 7px); transform: rotate(135deg); }
+.spot-card[data-side="bottom"]::before { top: -8.5px; left: calc(var(--tip) - 7px); transform: rotate(45deg); }
+.spot-card[data-side="top"]::before { bottom: -8.5px; left: calc(var(--tip) - 7px); transform: rotate(225deg); }
+.spot-card header { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+.spot-card header small { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spot-card header .linkbtn { flex: none; font-size: 12.5px; }
+.spot-bar { display: flex; gap: 4px; }
+.spot-bar i { flex: 1; height: 4px; border-radius: 2px; background: var(--line); }
+.spot-bar .past { background: var(--primary); }
+.spot-bar .now { background: var(--layer); }
+.spot-card > div[aria-live] { display: grid; gap: 8px; max-height: 50vh; overflow: auto; font-size: 15px; line-height: 1.5; }
+.spot-card .md { font-size: 15px; line-height: 1.5; }
+.spot-ask .md { font-weight: 500; }
+.spot-ask strong { color: var(--violet-ink); }
+.spot-no { color: var(--bad); font-size: 13.5px; overflow-wrap: anywhere; }
+.spot-yes { color: var(--ok); font-weight: 600; }
+.spot-wait { display: flex; gap: 9px; align-items: center; color: var(--muted); font-size: 13.5px; }
+.spot-wait i { width: 9px; height: 9px; border-radius: 50%; background: var(--layer); flex: none; animation: beat 1.2s ease-in-out infinite; }
+.spot-card footer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.spot-card footer > span { flex: 1; }
 
 .app:has(> .learn) { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 900px) {
@@ -186,4 +203,4 @@
   .lesson { padding-inline: 20px; }
 }
 @media (max-width: 600px) { .lchoice, .dcols, .leq dl div { grid-template-columns: minmax(0, 1fr); gap: 6px; } .math-lg { font-size: 21px; } }
-@media (prefers-reduced-motion: reduce) { .guide-ring { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .spot-ring, .spot-wait i, .offline i { animation: none; } }

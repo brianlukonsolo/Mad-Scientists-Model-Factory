@@ -23,11 +23,12 @@ For the learning rate, the step from 0.0001 to 0.001 matters as much as the step
 Remember the lesson on splits: a sweep chooses by the **dev** set. After 100 trials, the best dev score is partly luck, so confirm the winner with several seeds, and only then look at the test score.
 
 :::try
-- [go=node:layers; at=Dense network; check=cfg:model.template=mlp] Choose the Dense network family.
-- [go=node:trainer; at=Tune hyperparameters; check=node:trainer] In the Trainer block, scroll down to Tune hyperparameters and press Choose what to search. The first layer's units and the learning rate are already in the list.
-- [go=node:trainer; at=Trials; check=run] Start the trials. Each one is a normal run, one after another, so this takes a minute or two.
-- [go=tab:jobs; check=tab:jobs] In the Jobs tab, open the finished sweep. It lists every trial and, when enough of them finish, which settings mattered most.
-- [go=node:layers; at=Linear; check=cfg:model.template=linear] Set the model family back to Linear.
+setup: train.lr=0.0003; train.batch_size=128; train.epochs=20; train.patience=3; model.template=mlp
+- [go=node:trainer; at=Choose what to search; do=press; wait=Setting to add] Open the list of settings that the search may change.
+- [go=node:trainer; at=Tune hyperparameters] The learning rate and the width of the first layer are already in it, each with a lowest and a highest value.
+- [go=node:trainer; at=Trials; do=pick:4] Four trials are enough for a first try.
+- [go=node:trainer; at=Run 4 trials; do=job] Start the search. Each trial is a normal run, one after another, so this takes a minute or two.
+- [go=tab:jobs] Your search is at the top of the list. Its details name the best trial and its settings.
 :::
 
 :::quiz
@@ -56,10 +57,14 @@ A **golden test** is a specific input with an answer that must never be wrong. F
 Golden tests also catch **regressions**: a new version with a better overall score that breaks something that used to work.
 
 :::try
-- [go=node:trainer; at=Learning rate; check=cfg:train.lr=0.01] In the Trainer block, make sure that the learning rate is 0.01.
-- [go=node:evaluator; at=Add a gate; check=node:evaluator] In the Evaluator block, press Add a gate. Set macro_f1 on the test set to at least 0.70.
-- [go=node:evaluator; at=Add a golden test] Add a golden test: "I want my money back" must be refund.
-- [at=Run pipeline; check=run] Run the pipeline. Both results appear in the Evaluator block.
+- [go=node:evaluator; at=Add a gate; do=press; wait=Gate 1 value] A gate is a pass mark that every run has to meet. Add one.
+- [go=node:evaluator; at=Gate 1 value; do=set:evaluate.gates.0.value=0.7] It checks macro F1 on the test set. Set the pass mark to 0.7.
+- [go=node:evaluator; at=Add a golden test; do=press; wait=Golden 1 input] A golden test is an input that the model must always get right. Add one.
+- [go=node:evaluator; at=Golden 1 input; do=fill:I want my money back] Type a message that must never be misread.
+- [go=node:evaluator; at=Golden 1 expected label; do=set:evaluate.golden.0.expected=refund] Choose the right answer for "I want my money back".
+- [at=Run pipeline; do=run] Train, and let MSMF check both.
+- [go=node:evaluator; at=Gates] Passed or Failed is now next to your gate.
+- [go=node:evaluator; at=Golden tests] The same goes for your golden test.
 :::
 
 :::quiz
@@ -101,8 +106,10 @@ symbols:
 The result is about four times smaller, and often faster on an ordinary processor. Accuracy usually drops very little, but always measure it. Large language models are often squeezed down to 4 bits.
 
 :::try
-- [go=node:export; check=node:export] Open the Export block. Tick ONNX and ONNX INT8, and press Export. MSMF checks that the exported model gives the same answers as the original.
-- [go=node:export] Compare the two file sizes. A linear model is tiny already, so the difference is easier to see with a Dense network.
+needs: run
+- [go=node:export; at=Formats] ONNX runs almost anywhere. ONNX INT8 is the smaller, quantised version.
+- [go=node:export; at=Export; do=job] Export the model. MSMF checks that each file gives the same answers as the original.
+- [go=node:export; at=Files] Compare the sizes, and see how often each file agrees with the original. A linear model is tiny already, so the difference is easier to see with a Dense network.
 :::
 
 :::quiz
@@ -143,8 +150,9 @@ Ask these questions before you release:
 - Does a person check the decisions that matter?
 
 :::try
-- [go=tab:releases; check=tab:releases] Open the Releases tab. You can name a finished run as version 1 of a model and roll back later.
-- [go=tab:card; check=tab:card] Open the Model card tab. MSMF fills in the scores and the data. The intended use and the limits are for you to write.
+needs: run
+- [go=tab:releases] Here you can name a finished run as version 1 of a model, and roll back later.
+- [go=tab:card] MSMF fills in the scores and the data. The intended use and the limits are for you to write.
 :::
 
 :::quiz
@@ -176,8 +184,8 @@ Describe the goal and the limits, and not just the next click: "Raise the recall
 Then check the results as you would check a colleague's. Read a sample of any data that the agent wrote. Compare runs row by row. Ask how a score was measured.
 
 :::try
-- [go=tab:activity; check=tab:activity] Open the Activity tab. Every change is listed with who made it, a person or an agent.
-- [go=tab:workspace; check=tab:workspace] In the Workspace tab, Restrict agents limits what agents may do. It is off, so that you and they have equal rights.
+- [go=tab:activity] Every change is listed with who made it, a person or an agent.
+- [go=tab:workspace; at=Restrict agents] This limits what agents may do. It is off, so that you and they have equal rights.
 :::
 
 :::quiz

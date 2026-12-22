@@ -9,6 +9,7 @@ import { Learn } from "./learn/Learn";
 import { useLearn } from "./learn/state";
 import { ConflictDialog, FolderRequests, PipelineMenu } from "./PipelineMenu";
 import { usesFeatures, useStore, type NodeId } from "./store";
+import { Boundary } from "./ui/Boundary";
 
 interface PaletteItem { label: string; node: NodeId; template?: Template; features?: "tfidf" | "embeddings" }
 const PALETTE: { group: string; color: string; items: PaletteItem[] }[] = [
@@ -51,6 +52,8 @@ function TopBar() {
   const cfg = useStore((s) => s.config);
   const saveState = useStore((s) => s.saveState);
   const setConfig = useStore((s) => s.setConfig);
+  const online = useStore((s) => s.online);
+  const revert = useStore((s) => s.revert);
   const runs = useStore((s) => s.runs);
   const sys = useStore((s) => s.system);
   const startRun = useStore((s) => s.startRun);
@@ -84,6 +87,7 @@ function TopBar() {
         <PipelineMenu />
         <input aria-label="Pipeline name" value={cfg?.name ?? ""} onChange={(e) => setConfig((c) => { c.name = e.target.value; })} />
         <span className={`saved ${saveState}`}>{{ saved: "Saved", saving: "Saving…", unsaved: "Unsaved changes", error: "Not saved" }[saveState]}</span>
+        {saveState === "error" && online && <button className="btn sm" title="Drop the change that could not be saved" onClick={revert}>Go back to the saved version</button>}
         <button className="btn sm ghost" disabled={!past} title="Undo (Ctrl+Z)" aria-label="Undo" onClick={undo}>↶</button>
         <button className="btn sm ghost" disabled={!future} title="Redo (Ctrl+Y)" aria-label="Redo" onClick={redo}>↷</button>
       </div>
@@ -168,21 +172,32 @@ export default function App() {
   const error = useStore((s) => s.error);
   const toast = useStore((s) => s.toast);
   const page = useLearn((s) => s.page);
+  const guide = useLearn((s) => s.guide);
   useEffect(() => { void init(); }, [init]);
-  if (error) return <div className="fatal"><h1>MSMF cannot start</h1><p>{error}</p></div>;
+  const online = useStore((s) => s.online);
+  const unsaved = useStore((s) => s.saveState !== "saved");
+  const selected = useStore((s) => s.selected);
+  const config = useStore((s) => s.config);
+  const tab = useStore((s) => s.drawerTab);
+  const run = useStore((s) => s.activeRun);
+  if (error && !ready) return (
+    <div className="fatal" role="status"><h1>Waiting for MSMF</h1><p>{error}</p><p>This page tries again every few seconds and opens by itself. If MSMF is not running, start it with <code>docker compose up -d</code> in its folder.</p>
+      <div><button className="btn primary" onClick={() => void init()}>Try now</button></div></div>
+  );
   return (
     <ReactFlowProvider>
       <div className="app">
-        {page !== null ? <><header className="top"><Brand /><LearnButton /></header><Learn page={page} /></> : <><TopBar />
-        <Palette />
+        {page !== null ? <><header className="top"><Brand /><LearnButton /></header><Boundary name="The course" on={page} also={{ label: "See all lessons", act: () => useLearn.getState().open("") }}><Learn page={page} /></Boundary></> : <><Boundary name="The top bar" on={config}><TopBar /></Boundary>
+        <Boundary name="The block list" on={config}><Palette /></Boundary>
         <main className="center">
           <FolderRequests />
-          <Guide />
-          {ready ? <Canvas /> : <div className="canvas loading">Loading the factory floor…</div>}
-          <Drawer />
+          {ready ? <Boundary name="The canvas" on={config}><Canvas /></Boundary> : <div className="canvas loading">Loading the factory floor…</div>}
+          <Boundary name="This tab" on={`${tab}${run?.id}${run?.status}`} also={{ label: "Close the tabs", act: () => useStore.getState().setDrawer(false, "runs") }}><Drawer /></Boundary>
         </main>
-        <Inspector /></>}
+        <Boundary name="This panel" on={`${selected}${JSON.stringify(config)}`}><Inspector /></Boundary>
+        <Boundary name="The guide" on={guide} also={{ label: "Leave the guide", act: () => void useLearn.getState().leave("canvas") }}><Guide /></Boundary></>}
         <ConflictDialog />
+        {!online && <div className="offline" role="alert"><i /><span><b>MSMF is not answering.</b> Trying again. {unsaved ? "Your latest changes are kept in this browser and will be saved when it is back." : "Everything you did is saved."}</span></div>}
         {toast && <div className={`toast ${toast.kind}`} role="status">{toast.text}</div>}
       </div>
     </ReactFlowProvider>

@@ -31,9 +31,10 @@ symbols:
 Using the same filter everywhere is called **weight sharing**. A phrase learned at the start of a message is recognised at the end too, and the model needs far fewer weights.
 
 :::try
-- [go=node:layers; at=Text CNN; check=cfg:model.template=textcnn] Choose Text CNN as the model family. Look at the filter widths: 3, 4 and 5 words.
-- [at=Run pipeline; check=run] Run the pipeline. It takes a little longer.
-- [go=tab:evaluation; at=Accuracy; check=tab:evaluation] Test accuracy should be about 81%, better than the linear model's 77%. Some practice messages say one thing and then "but" another. Only a model that sees word order can tell which part counts.
+- [go=node:layers; at=Text CNN; do=set:model.template=textcnn] Switch to a model that sees word order.
+- [go=node:layers; at=Filter widths] It looks at 3, 4 and 5 words at a time.
+- [at=Run pipeline; do=run] Train it. It takes a little longer.
+- [go=tab:evaluation; at=Accuracy] Test accuracy should be about 81%, better than the linear model's 77%. Some practice messages say one thing and then "but" another. Only a model that sees word order can tell which part counts.
 :::
 
 :::quiz
@@ -140,7 +141,8 @@ symbols:
 The Transformer family in MSMF uses encoders.
 
 :::try
-- [go=node:layers; at=Transformer fine-tune; check=node:layers] Choose the Transformer family and look at the list of its layers. Do not run it yet: the next lesson explains what you would be running.
+- [go=node:layers; at=Transformer fine-tune; do=set:model.template=transformer] Switch to the Transformer family.
+- [go=node:layers; at=Layers of this model] These are its layers, from the word table at the top to your labels at the bottom. The next lesson explains what running it would do.
 :::
 
 :::quiz
@@ -181,11 +183,10 @@ At the extreme, you freeze everything and train only the new head. That is what 
 Stop at the first one that is good enough. The smaller model is cheaper to run every single day.
 
 :::try
-- [go=node:layers; at=Transformer fine-tune; check=cfg:model.template=transformer] Choose the Transformer family. MSMF sets the learning rate to 0.00003 and the batch size to 32 for you.
-- [at=Run pipeline; check=run] If you have a graphics card and an internet connection, run it. The first run downloads about 90 MB. Otherwise, tick this step yourself and move on.
-- [go=tab:runs; check=tab:runs] Compare it with your earlier runs: accuracy, time and size.
-- [go=node:layers; at=Linear; check=cfg:model.template=linear] Set the model family back to Linear.
-- [go=node:trainer; at=Learning rate; check=cfg:train.lr=0.01] Leaving the Transformer family puts the trainer back to standard values. Set the learning rate to 0.01, as in your first run.
+- [go=node:layers; at=Transformer fine-tune; do=set:model.template=transformer] Choose the Transformer family.
+- [go=node:trainer; at=Learning rate] MSMF set this to 0.00003. A pretrained model needs only gentle changes.
+- [at=Run pipeline; do=run] If you have a graphics card and an internet connection, run it. The first run downloads about 90 MB. Otherwise, press Skip this step.
+- [go=tab:runs] Compare it with your earlier runs: accuracy, time and size.
 :::
 
 :::quiz
@@ -236,7 +237,7 @@ Edges and textures are the same in any photo, so transfer learning works very we
 Flip a photo of a dog and it is still a dog. Showing the model flipped and cropped versions is **augmentation**. Only use changes that keep the label true: a mirrored "b" becomes a "d".
 
 :::try
-- [go=node:data; check=node:data] To try this, you need a folder with one sub-folder of images for each label. Link it in a pipeline of your own, and choose Image CNN as the model family.
+- [go=node:data] To train on images, you need a folder with one sub-folder for each label. In a pipeline of your own, you link that folder here, and choose Image CNN as the model family.
 :::
 
 :::quiz
@@ -283,10 +284,13 @@ for inputs, labels in batches:
 A custom network is a Python file with a name, some options, and a `build` function that returns the model. MSMF gives it the number of inputs and outputs, and does the rest: splits, training, scores and export.
 
 :::try
-- [go=node:layers; at=Custom plugin; check=node:layers] Choose Custom plugin as the model family and press Write a new one. A small working example is filled in.
-- [go=node:layers] Change something, such as the width, give the file a name, and press Save network.
-- [at=Check shapes] Press Check shapes. It runs the network once, and shows an error straight away if two layers do not fit together.
-- [go=node:layers; at=Linear; check=cfg:model.template=linear] Set the model family back to Linear when you are done.
+- [go=node:layers; at=Custom plugin; do=set:model.template=plugin] Switch to a network that you write yourself.
+- [go=node:layers; at=Write a new one; do=press; wait=Python code] Open the editor.
+- [go=node:layers; at=Python code] A small working example is filled in. It has one hidden layer.
+- [go=node:layers; at=File name; do=fill:my_network] Give your network a file name, or keep this one.
+- [go=node:layers; at=Save network; do=press; wait=!Save network] Save it.
+- [at=Check shapes; do=press; wait=Measured, per batch] Run your network once on one batch. If two layers do not fit together, you see an error straight away.
+- [go=node:layers; at=Measured, per batch] Your own network works. Press Run pipeline whenever you want to train it.
 :::
 
 The most common error is a **shape mismatch**: one layer gives 256 numbers and the next expects 128. Read the error, find the two sizes, and make them equal.

@@ -27,7 +27,7 @@ from .jobs import JobManager
 from .models.builder import estimate as estimate_model
 from .models.spec import MODEL_TYPES, TEMPLATE_DEFAULTS, PipelineConfig, check_settings
 from .serve.predictor import PredictorClient
-from .store import ACTOR, Workspace, locked, now_iso, read_json, slugify, write_json
+from .store import ACTOR, Workspace, damaged_copies, locked, now_iso, read_json, set_aside, slugify, write_json
 from .system import gpu_info, versions
 from .train.queue import RunManager
 from .workbench import PipelineConflict, Workbench
@@ -43,6 +43,18 @@ def deep_merge(base: dict, patch: dict) -> dict:
         else:
             out[k] = copy.deepcopy(v)
     return out
+
+
+def salvage(config: Any) -> dict:
+    """The parts of a pipeline's settings that are valid, with defaults for the rest, so that a broken file still opens."""
+    good = {}
+    for k, v in (config if isinstance(config, dict) else {}).items():
+        try:
+            PipelineConfig(**{k: v})
+            good[k] = v
+        except (ValidationError, TypeError):
+            continue
+    return PipelineConfig(**good).model_dump()
 
 
 def _clip(v: Any, n: int = 300) -> Any:
@@ -291,14 +303,33 @@ class Factory(Workbench):
         """Fill fields added in later versions, so pipelines saved by 0.1 open with today's defaults."""
         try:
             doc["config"] = PipelineConfig(**(doc.get("config") or {})).model_dump()
-        except ValidationError:
-            pass  # leave a broken file as it is; training reports the problem
+        except (ValidationError, TypeError):
+            doc["config"] = salvage(doc.get("config"))
         doc.setdefault("revision", 1)  # files from before revisions were kept
         return doc
 
+    def _read_pipeline(self, path: Path) -> dict | None:
+        """A pipeline file. One that was damaged comes back from its history."""
+        known = len(damaged_copies(path))
+        doc = read_json(path)
+        fine = isinstance(doc, dict) and {"id", "name", "config"} <= doc.keys()
+        if fine or (doc is None and len(damaged_copies(path)) == known):
+            return self._normal(doc) if fine else None
+        if doc is not None:
+            set_aside(path)
+        for p in sorted(self._history_dir(path.stem).glob("*.json"), reverse=True):
+            rec = read_json(p)
+            if isinstance(rec, dict) and {"name", "config", "revision"} <= rec.keys():
+                doc = self._normal({"id": path.stem, "name": rec["name"], "config": rec["config"], "layout": {}, "revision": rec["revision"],
+                                    "updated": rec.get("saved") or now_iso(), "updated_by": rec.get("by", "msmf")})
+                write_json(path, doc)
+                self._log("repaired", "pipeline", path.stem, f"{doc['name']} was damaged, and came back from its history at revision {doc['revision']}")
+                return doc
+        return None
+
     def list_pipelines(self) -> list[dict]:
-        out = [read_json(p) for p in sorted(self.ws.pipelines.glob("*.json"))]
-        out = [self._normal(p) for p in out if p]
+        out = [self._read_pipeline(p) for p in sorted(self.ws.pipelines.glob("*.json"))]
+        out = [p for p in out if p]
         return sorted(out, key=lambda p: p.get("updated", ""), reverse=True)
 
     def pipeline_brief(self, doc: dict) -> dict:
@@ -308,10 +339,10 @@ class Factory(Workbench):
                 "template": c["model"]["template"], "inputs": c["fields"]["inputs"], "target": c["fields"]["target"]}
 
     def get_pipeline(self, pid: str) -> dict:
-        doc = read_json(self._pipeline_path(pid))
+        doc = self._read_pipeline(self._pipeline_path(pid))
         if not doc:
             raise ValueError(f"No pipeline {pid}. Call msmf_list_pipelines for valid ids.")
-        return self._normal(doc)
+        return doc
 
     def save_pipeline_doc(self, name: str, config: dict, layout: dict | None = None, note: str = "Created") -> dict:
         cfg = PipelineConfig(**config).model_dump()
@@ -632,11 +663,13 @@ class Factory(Workbench):
             return []
         lines = path.read_text(encoding="utf-8").splitlines()
         out = []
-        for l in lines[since:]:
+        for i, l in enumerate(lines[since:], since):
             try:
                 out.append(json.loads(l))
             except json.JSONDecodeError:
-                break  # half-written last line; read it next time
+                if i == len(lines) - 1:
+                    break  # half-written last line; read it next time
+                out.append({"type": "damaged"})  # cut off by a crash; it still counts, so that positions stay right
         return out
 
     # ================================================================================== evaluation

@@ -95,7 +95,7 @@ class JobManager:
         dead: dict[str | None, bool] = {None: True}
         for d in self.root.iterdir():
             job = read_json(d / "job.json") if d.is_dir() else None
-            if job and job.get("status") not in JOB_FINAL:
+            if isinstance(job, dict) and job.get("status") not in JOB_FINAL:
                 owner = job.get("instance")
                 if owner not in dead:
                     lock = FileLock(self.ws.locks / f"instance-{owner}.lock")
@@ -107,7 +107,7 @@ class JobManager:
                 write_json(d / "job.json", job)
 
     def _new(self, kind: str, params: dict, title: str) -> dict:
-        n = next_number(self.root / "counter.json")
+        n = next_number(self.root / "counter.json", lambda n: self.job_dir(f"job-{n:05d}").exists())
         job_id = f"job-{n:05d}"
         self.job_dir(job_id).mkdir(parents=True, exist_ok=True)
         job = {"id": job_id, "kind": kind, "title": title, "status": "queued", "created": now_iso(), "params": params,
@@ -223,7 +223,7 @@ class JobManager:
             if not d.is_dir():
                 continue
             job = read_json(d / "job.json")
-            if job and (not kind or job["kind"] == kind):
+            if isinstance(job, dict) and "kind" in job and (not kind or job["kind"] == kind):
                 out.append({k: job.get(k) for k in ("id", "kind", "title", "status", "created", "finished", "seconds", "progress", "error", "by")}
                            | {"has_result": job.get("result") is not None})
             if len(out) >= limit:
